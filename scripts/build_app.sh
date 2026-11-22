@@ -16,6 +16,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Musicnote" "$APP/Contents/MacOS/Musicnote"
 cp "$BIN/musicnote-separate" "$APP/Contents/MacOS/musicnote-separate"
+# Packages' resources (the guitar chord book) go where Bundle.module looks inside an app.
+for bundle in "$BIN"/*.bundle(N); do cp -R "$bundle" "$APP/Contents/Resources/"; done
 if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"; fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST

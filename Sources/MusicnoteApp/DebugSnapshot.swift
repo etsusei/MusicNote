@@ -3,6 +3,7 @@ import CoreMIDI
 import Foundation
 import MusicnoteCore
 import MusicnotePractice
+import SwiftUI
 
 /// Development aid, inert unless MUSICNOTE_SNAPSHOT_DIR is set: visits the routes in
 /// MUSICNOTE_ROUTES ("empty,settings,song:<uuid>,analysis:<uuid>[@tab],playground:<uuid>,drums:<uuid>,practice:<uuid>"),
@@ -414,6 +415,75 @@ enum DebugPractice {
                 rail(.leftMouseUp, to); await wait(0.3)
                 let worst = behind.max() ?? 99
                 note("paused, rail dragged bar 30 → 50: stage drew \(drawn) frames over 20 moves, at most \(String(format: "%.2f", worst)) s off the playhead, playing \(s.isPlaying) \(drawn >= 15 && worst < 0.05 && !s.isPlaying ? "OK" : "FAIL")")
+
+                // The stage with the mouse: keys sound, notes are picked while paused.
+                let sf = PracticeStageView.debugFrame
+                func onStage(_ type: NSEvent.EventType, _ p: CGPoint, shift: Bool = false) {
+                    if let ev = NSEvent.mouseEvent(with: type, location: CGPoint(x: sf.minX + p.x, y: content.bounds.height - (sf.minY + p.y)),
+                                                   modifierFlags: shift ? [.shift] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
+                        NSApp.postEvent(ev, atStart: false)
+                    }
+                }
+                func click(_ p: CGPoint) async { onStage(.leftMouseDown, p); await wait(0.05); onStage(.leftMouseUp, p); await wait(0.25) }
+                note("guitar chord book: \(GuitarChordBook.available ? "loaded" : "missing") \(GuitarChordBook.available ? "OK" : "FAIL")")
+                if let l = PracticeStageView.lastLayout, let c4 = l.keyCentre(60), let d4 = l.keyCentre(62), let cs4 = l.keyCentre(61) {
+                    onStage(.leftMouseDown, c4); await wait(0.15)
+                    let first = s.mouseKey
+                    onStage(.leftMouseDragged, d4); await wait(0.15)
+                    let slid = s.mouseKey
+                    onStage(.leftMouseUp, d4); await wait(0.15)
+                    let after = s.mouseKey
+                    await click(cs4)
+                    note("keyboard with the mouse: C4 \(first.map(String.init) ?? "-"), slid to \(slid.map(String.init) ?? "-"), let go \(after.map(String.init) ?? "-") \(first == 60 && slid == 62 && after == nil ? "OK" : "FAIL")")
+                } else { note("FAIL stage layout not found") }
+
+                // A box dragged over the lowest quarter of the stage picks the notes it touches.
+                await wait(0.2)
+                if let l = PracticeStageView.lastLayout {
+                    let box = CGRect(x: 8, y: l.stageHeight * 0.75, width: l.size.width - 16, height: l.stageHeight * 0.25 - 4)
+                    let expected = Set(s.timeline.visible(fromUs: l.nowUs, toUs: l.nowUs + l.windowUs).filter { i in l.noteRect(s.timeline.notes[i]).map { $0.intersects(box) } ?? false })
+                    onStage(.leftMouseDown, CGPoint(x: box.minX, y: box.minY)); await wait(0.05)
+                    for k in 1...10 { onStage(.leftMouseDragged, CGPoint(x: box.minX + box.width * CGFloat(k) / 10, y: box.minY + box.height * CGFloat(k) / 10)); await wait(0.03) }
+                    await shot("extras-7-box")
+                    onStage(.leftMouseUp, CGPoint(x: box.maxX, y: box.maxY)); await wait(0.3)
+                    let picked = s.selection
+                    note("box over the notes: picked \(picked.count) of \(expected.count) expected, chord \(s.selectionChord?.name ?? "-") \(!expected.isEmpty && picked == expected && s.selectionChord != nil ? "OK" : "FAIL")")
+                    await shot("extras-8-picked")
+                    // One clicked out, then back in.
+                    if let i = picked.sorted().first, let r = l.noteRect(s.timeline.notes[i]) {
+                        let centre = CGPoint(x: r.midX, y: min(r.maxY, l.stageHeight) - min(6, r.height / 2))
+                        await click(centre)
+                        let out = !s.selection.contains(i) && s.selection.count == picked.count - 1
+                        await click(centre)
+                        note("a picked note clicked out (\(out ? "gone" : "still there")) and back in (\(s.selection == picked ? "back" : "not back")) \(out && s.selection == picked ? "OK" : "FAIL")")
+                    }
+                    // The guitar shapes for what was picked, drawn on their own to look at.
+                    if let chord = s.selectionChord {
+                        let names = [chord.name] + chord.others
+                        let found = names.compactMap { GuitarChordBook.lookup($0) }
+                        note("guitar shapes for \(names.joined(separator: " / ")): \(found.map { "\($0.name) ×\($0.shapes.count)" }.joined(separator: ", "))")
+                    }
+                    for (file, names) in [("guitar-picked", [s.selectionChord?.name ?? "C"] + (s.selectionChord?.others ?? [])), ("guitar-common", ["F", "Am7", "C6/A"]), ("guitar-slash", ["Cmaj7/E"])] {
+                        let r = ImageRenderer(content: GuitarChordPanel(names: names, palette: .amber).frame(width: 520))
+                        r.scale = 2
+                        if let img = r.nsImage, let tiff = img.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                            try? png.write(to: URL(fileURLWithPath: dir + "/\(file).png"))
+                        }
+                    }
+                    // Playing clears what was picked.
+                    s.togglePlay(); await wait(0.3)
+                    let cleared = s.selection.isEmpty
+                    s.togglePlay(); await wait(0.2)
+                    // While playing, the stage picks nothing.
+                    s.togglePlay(); await wait(0.2)
+                    onStage(.leftMouseDown, CGPoint(x: box.minX, y: box.minY)); await wait(0.05)
+                    onStage(.leftMouseDragged, CGPoint(x: box.maxX, y: box.maxY)); await wait(0.1)
+                    onStage(.leftMouseUp, CGPoint(x: box.maxX, y: box.maxY)); await wait(0.2)
+                    let pickedPlaying = s.selection.count
+                    s.togglePlay(); await wait(0.2)
+                    note("playing clears the picked notes (\(cleared)), and picks none while playing (\(pickedPlaying)) \(cleared && pickedPlaying == 0 ? "OK" : "FAIL")")
+                }
             } else { note("FAIL no window") }
             note("done")
             return

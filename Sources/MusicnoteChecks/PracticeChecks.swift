@@ -623,3 +623,26 @@ func runWaveformChecks() {
                                                        barAnchorUs: 500_000, key: KeySignature(tonic: 0, tonicName: "C", mode: .major)), durationUs: 4_000_000)
     eq(bars.ticks(every: bars.beatUs), [500_000, 1_500_000, 2_500_000, 3_500_000], "beats from bar 1 inside the clip")
 }
+
+func runGuitarChordBookChecks() {
+    check(GuitarChordBook.available, "the chord book loads")
+    eq(GuitarChordBook.lookup("C")?.shapes.first?.frets, [-1, 3, 2, 0, 1, 0], "C as the usual open shape first")
+    eq(GuitarChordBook.lookup("F")?.shapes.first?.barres, [1], "F barred at the first fret")
+    // Every name maps onto the right chord: each shape sounds only the chord's notes, the bass lowest.
+    for name in ["C", "C♯m", "E♭", "F♯m7♭5", "B♭maj7", "Gsus4", "A7", "Dm9", "E7♯9", "A♭dim7", "C13", "B♭6/9", "Gm/B♭", "D/F♯", "Amadd9", "Caug"] {
+        guard let entry = GuitarChordBook.lookup(name), let spec = ChordSymbol.parse(entry.name) else { check(false, "\(name) is in the book"); continue }
+        // The book has some inversions too: those come after the shapes with the right bass.
+        let rightBass = entry.shapes.map { GuitarChordBook.bass(of: $0) == (spec.bass ?? spec.root) }
+        let ok = entry.shapes.allSatisfy { s in !s.midi.isEmpty && s.midi.allSatisfy { spec.pitchClasses.contains(Pitch.pc($0)) } }
+            && rightBass.first == true && !zip(rightBass, rightBass.dropFirst()).contains { !$0 && $1 }
+        check(ok, "\(name): \(entry.shapes.count) shapes, only the chord's notes, the right bass first")
+    }
+    eq(GuitarChordBook.lookup("D/F♯")?.name, "D/F♯", "a slash chord the book has")
+    eq(GuitarChordBook.lookup("A♭6")?.shapes.count, GuitarChordBook.lookup("G♯6")?.shapes.count, "both spellings, the same shapes")
+    let ab6 = GuitarChordBook.lookup("A♭6")?.shapes.map { "\($0.baseFret) \($0.frets)" } ?? []
+    check(!ab6.isEmpty && Set(ab6).count == ab6.count, "a key the book spells two ways has each shape once: \(ab6.count)")
+    let over = GuitarChordBook.lookup("Cmaj7/E")
+    check(over?.name == "Cmaj7" && over?.note != nil, "a slash chord it lacks falls back to its chord, said so: \(String(describing: over?.note))")
+    check(GuitarChordBook.lookup("E♭7(♭9,♯11)") == nil, "added notes in brackets are not the plain chord")
+    check(GuitarChordBook.lookup("C · G") == nil && GuitarChordBook.lookup("C7♭13") == nil, "no shapes for what is not in the book")
+}

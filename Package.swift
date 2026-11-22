@@ -8,6 +8,10 @@ let package = Package(
         .executable(name: "Musicnote", targets: ["MusicnoteApp"]),
         .executable(name: "musicnote-separate", targets: ["StemSeparator"]),
     ],
+    dependencies: [
+        // Guitar chord shapes for the practice page: a curated set (from chords-db), MIT.
+        .package(url: "https://github.com/BeauNouvelle/SwiftyGuitarChords.git", exact: "0.8.1"),
+    ],
     targets: [
         .target(
             name: "MusicnoteCore",
@@ -27,11 +31,11 @@ let package = Package(
         // the pages are in MusicnoteApp.
         .target(
             name: "MusicnotePractice",
-            dependencies: ["MusicnoteCore", "RubberBand"]
+            dependencies: ["MusicnoteCore", "RubberBand", .product(name: "SwiftyChords", package: "SwiftyGuitarChords")]
         ),
         .executableTarget(
             name: "MusicnoteApp",
-            dependencies: ["MusicnoteCore", "MusicnotePractice"]
+            dependencies: ["MusicnoteCore", "MusicnotePractice", .product(name: "SwiftyChords", package: "SwiftyGuitarChords")]
         ),
         .executableTarget(name: "StemSeparator"),
         // The command line tools ship without XCTest or the swift-testing

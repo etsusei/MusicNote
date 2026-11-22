@@ -11,9 +11,9 @@ APP_SOURCES=("$ROOT"/Sources/MusicnoteApp/**/*.swift)
 APP_SOURCES=("${(@)APP_SOURCES:#*/main.swift}")
 # The app also needs practice mode's module and the Rubber Band stretcher under it (C++).
 if [[ -f "$BIN/MusicnoteCore.o" ]]; then
-  CORE_OBJECTS=("$BIN/MusicnoteCore.o" "$BIN/MusicnotePractice.o" "$BIN/RubberBand.o")
+  CORE_OBJECTS=("$BIN/MusicnoteCore.o" "$BIN/MusicnotePractice.o" "$BIN/RubberBand.o" "$BIN/SwiftyChords.o")
 else
-  CORE_OBJECTS=("$BIN"/MusicnoteCore.build/*.swift.o "$BIN"/MusicnotePractice.build/*.swift.o "$BIN"/RubberBand.build/**/*.o)
+  CORE_OBJECTS=("$BIN"/MusicnoteCore.build/*.swift.o "$BIN"/MusicnotePractice.build/*.swift.o "$BIN"/RubberBand.build/**/*.o "$BIN"/SwiftyChords.build/*.swift.o)
 fi
 RUBBERBAND_MAP=("$ROOT"/.build/**/GeneratedModuleMaps/RubberBand.modulemap(N) "$BIN"/RubberBand.build/module.modulemap(N))
 xcrun swiftc -parse-as-library -swift-version 5 \

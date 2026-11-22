@@ -880,6 +880,7 @@ runPracticePageChecks()
 runPracticeJudgeChecks()
 runHeldChordChecks()
 runWaveformChecks()
+runGuitarChordBookChecks()
 runPracticeWaitChecks()
 
 print("\(passes) passed, \(failures) failed")

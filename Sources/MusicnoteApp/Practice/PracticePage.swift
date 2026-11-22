@@ -2,6 +2,7 @@ import AppKit
 import MusicnoteCore
 import MusicnotePractice
 import SwiftUI
+import SwiftyChords
 
 /// 练琴: the whole window is the stage. One row of controls on top, the song's timeline with
 /// the A–B loop under it, falling notes below, the keyboard along the bottom edge.
@@ -264,14 +265,25 @@ struct PracticeTopBar: View {
 private struct PracticeChordReadout: View {
     var session: PracticeSessionModel
     var palette: PracticePalette
+    @ViewState private var guitarOpen = false
 
     var body: some View {
         let connected = !session.keyboard.sources.isEmpty
+        // Notes picked on the stage come before the keys held on the keyboard.
+        let picked = session.selectionChord
+        let chord = picked ?? (connected ? session.chord : nil)
+        let dim = picked == nil && chord != nil && !session.chordHeld
         VStack(alignment: .trailing, spacing: 4) {
-            if let chord = session.chord, connected {
-                let held = session.chordHeld
+            if picked != nil {
+                HStack(spacing: 8) {
+                    Text("选中 \(session.selection.count) 个音").font(.system(size: 12, weight: .medium)).foregroundStyle(palette.accent)
+                    Button("清除") { session.clearSelection() }.buttonStyle(.plain)
+                        .font(.system(size: 12)).foregroundStyle(palette.secondary).help("取消选中的音（播放时也会清掉）")
+                }
+            }
+            if let chord {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(chord.name).font(.system(size: 34, weight: .semibold)).foregroundStyle(held ? palette.text : palette.secondary)
+                    Text(chord.name).font(.system(size: 34, weight: .semibold)).foregroundStyle(dim ? palette.secondary : palette.text)
                         .lineLimit(1).minimumScaleFactor(0.6)
                     if let detail = chord.detail {
                         Text(detail).font(.system(size: 15)).foregroundStyle(palette.secondary)
@@ -281,19 +293,163 @@ private struct PracticeChordReadout: View {
                     Text("也可以叫 " + chord.others.joined(separator: "、")).font(.system(size: 13)).foregroundStyle(palette.secondary).lineLimit(1)
                 }
                 Text(chord.notes.joined(separator: "  ")).font(.system(size: 12).monospacedDigit()).foregroundStyle(palette.barLabel).lineLimit(1)
+                let names = [chord.name] + chord.others
+                if names.contains(where: { GuitarChordBook.lookup($0) != nil }) {
+                    Button { guitarOpen = true } label: {
+                        Label("吉他按法", systemImage: "guitars").font(.system(size: 12, weight: .medium)).foregroundStyle(palette.accent)
+                    }
+                    .buttonStyle(.plain).padding(.top, 4).help("这个和弦在吉他上怎么按")
+                    .popover(isPresented: $guitarOpen, arrowEdge: .leading) { GuitarChordPanel(names: names, palette: palette) }
+                }
             } else {
                 Text("和弦").font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.secondary)
                 Text(connected ? "按下的和弦会显示在这里" : "接上 MIDI 键盘后，这里显示按下的和弦")
                     .font(.system(size: 12)).foregroundStyle(palette.barLabel)
+                Text("暂停时在音符上拖一个框，看选中的音是什么和弦")
+                    .font(.system(size: 12)).foregroundStyle(palette.barLabel)
             }
         }
-        .opacity(session.chord != nil && connected && !session.chordHeld ? 0.7 : 1)
+        .opacity(dim ? 0.7 : 1)
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(minWidth: 150, alignment: .trailing)
         .fixedSize()
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.ground.opacity(0.85)))
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine).accessibilityLabel("按下的和弦")
+        .onChange(of: chord?.name) { _, _ in guitarOpen = false }
+        .accessibilityElement(children: .contain).accessibilityLabel(picked != nil ? "选中的音的和弦" : "按下的和弦")
+    }
+}
+
+/// The shapes for a chord from the chord book, one tab per name the notes go by.
+struct GuitarChordPanel: View {
+    var names: [String]
+    var palette: PracticePalette
+    @ViewState private var chosen = 0
+
+    var body: some View {
+        let entries = names.compactMap { n in GuitarChordBook.lookup(n).map { (name: n, entry: $0) } }
+        VStack(alignment: .leading, spacing: 12) {
+            if entries.isEmpty {
+                Text("按法库里没有这个和弦").font(.system(size: 13)).foregroundStyle(palette.secondary)
+            } else {
+                if entries.count > 1 {
+                    // One tab per name the notes go by.
+                    HStack(spacing: 6) {
+                        ForEach(entries.indices, id: \.self) { i in
+                            let on = i == min(chosen, entries.count - 1)
+                            Button { chosen = i } label: {
+                                Text(entries[i].name).font(.system(size: 13, weight: on ? .semibold : .regular))
+                                    .foregroundStyle(on ? palette.text : palette.secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? palette.selected : .clear))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                let entry = entries[min(chosen, entries.count - 1)].entry
+                let root = ChordSymbol.parse(entry.name)?.root
+                Text(entry.name).font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.text)
+                if let note = entry.note { Text(note).font(.system(size: 12)).foregroundStyle(palette.secondary) }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(GuitarShapeDiagram.width), spacing: 16), count: min(4, entry.shapes.count)),
+                          alignment: .leading, spacing: 14) {
+                    ForEach(entry.shapes) { shape in
+                        GuitarShapeDiagram(shape: shape, root: root, flats: entry.name.contains("♭"), palette: palette)
+                    }
+                }
+                Text("点一下图可以听。圆点里是手指（1 食指 … 4 小指），根音用强调色。按法来自 SwiftyChords（chords-db）。")
+                    .font(.system(size: 11)).foregroundStyle(palette.barLabel).frame(maxWidth: 440, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(18)
+        .background(palette.ground)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// One chord shape: six strings, five frets from the shape's base fret, × and ○ over strings
+/// not played or open, a bar for a barre, the finger on each dot. A click strums it.
+struct GuitarShapeDiagram: View {
+    var shape: ChordPosition
+    var root: Int?
+    /// Spell the bass with flats (as the chord's name does).
+    var flats = false
+    var palette: PracticePalette
+    static let width: CGFloat = 104
+    private static let tuning = [40, 45, 50, 55, 59, 64]
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Canvas { ctx, size in draw(&ctx, size) }
+                .frame(width: Self.width, height: 128)
+            if let bass = GuitarChordBook.bass(of: shape), let root, bass != root {
+                Text("低音 \(Pitch.name(pc: bass, flats: flats))")
+                    .font(.system(size: 11)).foregroundStyle(palette.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            AudioEngine.shared.playNotes(shape.midi.enumerated().map { (pitch: $1, start: Double($0) * 0.035, duration: 2, velocity: 90) })
+        }
+        .help("点一下听这个按法")
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
+        let left: CGFloat = 22, right: CGFloat = 8, top: CGFloat = 18, bottom: CGFloat = 4
+        let frets = 5
+        let gap = (size.width - left - right) / 5
+        let row = (size.height - top - bottom) / CGFloat(frets)
+        func x(_ s: Int) -> CGFloat { left + CGFloat(s) * gap }
+        func y(_ fret: Int) -> CGFloat { top + (CGFloat(fret) - 0.5) * row }
+        let line = palette.secondary.opacity(0.7)
+        // Frets, the nut (thick) at the first fret, and the strings.
+        for f in 0...frets {
+            let h: CGFloat = f == 0 && shape.baseFret == 1 ? 3 : 1
+            ctx.fill(Path(CGRect(x: x(0), y: top + CGFloat(f) * row - (f == 0 ? h - 1 : 0.5), width: x(5) - x(0), height: h)), with: .color(line))
+        }
+        for s in 0..<6 { ctx.fill(Path(CGRect(x: x(s) - 0.5, y: top, width: 1, height: CGFloat(frets) * row)), with: .color(line)) }
+        if shape.baseFret > 1 {
+            ctx.draw(Text("\(shape.baseFret)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundColor(palette.secondary),
+                     at: CGPoint(x: left - 8, y: y(1)), anchor: .trailing)
+        }
+        func pc(_ s: Int) -> Int? {
+            let f = shape.frets[s]
+            return f < 0 ? nil : Pitch.pc(Self.tuning[s] + (f == 0 ? 0 : shape.baseFret + f - 1))
+        }
+        // Open and unplayed strings over the nut.
+        for s in 0..<6 where shape.frets[s] <= 0 {
+            let mark = shape.frets[s] < 0 ? "×" : "○"
+            let colour = shape.frets[s] == 0 && pc(s) == root ? palette.accent : palette.secondary
+            ctx.draw(Text(mark).font(.system(size: 11)).foregroundColor(colour), at: CGPoint(x: x(s), y: top - 9))
+        }
+        // A barre is one bar with its finger once; the other fretted strings get a dot each.
+        var barred = Set<Int>()
+        for b in shape.barres {
+            let strings = (0..<6).filter { shape.frets[$0] == b }
+            guard let a = strings.first, let z = strings.last, a < z else { continue }
+            barred.formUnion(strings)
+            ctx.fill(Path(roundedRect: CGRect(x: x(a) - 7, y: y(b) - 7, width: x(z) - x(a) + 14, height: 14), cornerRadius: 7), with: .color(palette.text))
+            let finger = a < shape.fingers.count ? shape.fingers[a] : 0
+            if finger > 0 {
+                // In the middle of the bar, or on a string of it that is not the root when the bar is short.
+                let spot = z - a >= 3 ? (x(a) + x(z)) / 2 : x(strings.first { pc($0) != root } ?? a)
+                ctx.draw(Text("\(finger)").font(.system(size: 9, weight: .bold)).foregroundColor(palette.ground), at: CGPoint(x: spot, y: y(b)))
+            }
+            // The root under the bar keeps its colour as a ring.
+            for s in strings where pc(s) == root {
+                ctx.stroke(Path(ellipseIn: CGRect(x: x(s) - 6, y: y(b) - 6, width: 12, height: 12)), with: .color(palette.accent), lineWidth: 2.5)
+            }
+        }
+        for s in 0..<6 where shape.frets[s] > 0 && !barred.contains(s) {
+            let isRoot = pc(s) == root
+            let c = CGPoint(x: x(s), y: y(shape.frets[s]))
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14)), with: .color(isRoot ? palette.accent : palette.text))
+            let finger = s < shape.fingers.count ? shape.fingers[s] : 0
+            if finger > 0 {
+                ctx.draw(Text("\(finger)").font(.system(size: 9, weight: .bold)).foregroundColor(palette.ground), at: c)
+            }
+        }
     }
 }
 

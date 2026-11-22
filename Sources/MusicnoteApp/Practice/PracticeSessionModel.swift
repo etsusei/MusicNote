@@ -41,6 +41,11 @@ final class PracticeSessionModel {
     private(set) var chordHeld = false
     /// Each backing's loudness across the clip, for the timeline.
     private(set) var waveforms: [PracticeBacking: [Float]] = [:]
+    /// The on-screen key held down with the mouse.
+    private(set) var mouseKey: Int?
+    /// Notes picked on the stage while paused (indices into the timeline), to name their chord.
+    /// Cleared when playing starts.
+    private(set) var selection: Set<Int> = []
     /// Moves the picture and the judging later (positive) or earlier against the sound.
     @ObservationIgnored var offsetSeconds = 0.0
 
@@ -132,6 +137,7 @@ final class PracticeSessionModel {
     }
 
     func stop() {
+        pressMouseKey(nil)
         waitTimer?.invalidate(); waitTimer = nil
         keyboard.stop()
         loader?.cancel()
@@ -142,6 +148,38 @@ final class PracticeSessionModel {
     }
 
     func persist() { try? model?.store.save(settings) }
+
+    // MARK: Keys and notes picked with the mouse
+
+    /// Sounds a key of the on-screen keyboard until another is pressed or nil lets go, on the
+    /// instrument the MIDI is played with (at its volume).
+    func pressMouseKey(_ pitch: Int?) {
+        guard pitch != mouseKey else { return }
+        let e = AudioEngine.shared
+        if mouseKey != nil { e.stopPreview() }
+        mouseKey = pitch
+        if let pitch { e.preview(pitch: pitch) }
+        redraw += 1
+    }
+
+    /// The chord the picked notes make, named like the keys held on a keyboard.
+    var selectionChord: HeldChord? {
+        selection.isEmpty ? nil : HeldChord.describe(Set(selection.map { timeline.notes[$0].pitch }), key: key)
+    }
+
+    func select(_ notes: Set<Int>) {
+        guard notes != selection else { return }
+        selection = notes
+        redraw += 1
+    }
+
+    /// Adds a note to the picked ones, or takes it out when it is in already.
+    func toggleSelected(_ note: Int) {
+        if selection.contains(note) { selection.remove(note) } else { selection.insert(note) }
+        redraw += 1
+    }
+
+    func clearSelection() { select([]) }
 
     /// Asks the stage to draw again now (it draws by itself only while playing).
     func refreshStage() { redraw += 1 }
@@ -211,6 +249,7 @@ final class PracticeSessionModel {
         if e.isPlaying { e.pause(); redraw += 1; return }
         // At the end of the clip, start over (the loop's lead-in when looping).
         if positionUs >= durationUs - 20_000 { e.seek(frame(playRange?.lowerBound ?? 0)); restartWait() }
+        clearSelection()
         e.play()
     }
 
