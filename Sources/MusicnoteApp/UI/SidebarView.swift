@@ -10,27 +10,36 @@ struct SidebarView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                        TextField("搜索歌名、歌手、笔记、标签", text: $model.search).textFieldStyle(.plain).font(.control13)
-                        if !model.search.isEmpty {
-                            Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textSecondary) }.buttonStyle(.plain)
-                        }
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.textMuted)
+                    TextField("搜索", text: $model.search).textFieldStyle(.plain).font(.control13)
+                        .help("按歌名、歌手、笔记、标签搜索")
+                    if !model.search.isEmpty {
+                        Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textMuted) }
+                            .buttonStyle(.plain).help("清空搜索")
                     }
-                    .padding(.horizontal, 8).frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface))
+                }
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface))
+                HStack(spacing: 4) {
+                    Button { showTags.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "tag").font(.system(size: 12))
+                            Text(model.tagFilter.isEmpty ? "标签" : "标签 \(model.tagFilter.count)").font(.caption12)
+                        }
+                        .padding(.horizontal, 4).frame(height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help("按手动标签筛选")
+                    .popover(isPresented: $showTags) { TagFilterPopover().environment(model) }
+                    Spacer()
                     Menu {
                         Picker("排序", selection: $model.sortMode) { ForEach(SortMode.allCases, id: \.self) { Text($0.rawValue) } }
-                    } label: { Image(systemName: "arrow.up.arrow.down") }.menuStyle(.borderlessButton).frame(width: 24).help("排序")
-                }
-                HStack(spacing: 6) {
-                    Button { showTags.toggle() } label: { Label(model.tagFilter.isEmpty ? "标签筛选" : "标签 \(model.tagFilter.count)", systemImage: "tag") }
-                        .buttonStyle(.borderless).font(.caption12)
-                        .popover(isPresented: $showTags) { TagFilterPopover().environment(model) }
-                    Spacer()
-                    Button { model.linkImportOpen = true } label: { Image(systemName: "link") }.buttonStyle(.borderless).help("从 Instagram 或 YouTube 链接新增歌曲")
-                    Button { model.addSong() } label: { Image(systemName: "plus") }.buttonStyle(.borderless).help("新增歌曲")
+                    } label: { SidebarToolIcon(name: "arrow.up.arrow.down") }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("排序")
+                    Button { model.linkImportOpen = true } label: { SidebarToolIcon(name: "link") }
+                        .buttonStyle(.plain).help("从 Instagram 或 YouTube 链接新增歌曲")
+                    Button { model.addSong() } label: { SidebarToolIcon(name: "plus") }
+                        .buttonStyle(.plain).help("新增歌曲")
                 }
                 if !model.tagFilter.isEmpty {
                     HStack {
@@ -40,7 +49,7 @@ struct SidebarView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+            .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 4)
 
             List {
                 Section("歌曲") {
@@ -60,7 +69,7 @@ struct SidebarView: View {
                         }
                         if expanded.contains(song.id) || model.isSelected(in: song) {
                             ForEach(model.items(of: song.id)) { item in
-                                ItemRow(item: item).padding(.leading, 18).routeRow(.analysis(item.id))
+                                ItemRow(item: item).routeRow(.analysis(item.id))
                                     .contextMenu { Button("删除分析", role: .destructive) { model.deleteAnalysis(item) } }
                             }
                         }
@@ -117,23 +126,47 @@ extension AppModel {
     }
 }
 
+/// The sidebar's small tool buttons: one size, one weight, one box.
+struct SidebarToolIcon: View {
+    var name: String
+    var body: some View {
+        Image(systemName: name).font(.system(size: 12))
+            .foregroundStyle(Theme.textSecondary)
+            .frame(width: 24, height: 24).contentShape(Rectangle())
+    }
+}
+
+/// Width of the cover column; a clip's status dot is centred in the same width so it sits
+/// under the cover and its title starts where the song titles start.
+let sidebarCoverSize: CGFloat = 28
+
 struct SongRow: View {
     @Environment(AppModel.self) private var model
     var song: Song
     var expanded: Bool
     var toggle: () -> Void
+    @ViewState private var hovering = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: toggle) { Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 10)) }
-                .buttonStyle(.borderless).frame(width: 12)
-            CoverView(song: song, size: 30)
-            VStack(alignment: .leading, spacing: 1) {
+        // Clips show when the row is expanded or the song is open; the chevron says which.
+        let open = expanded || model.isSelected(in: song)
+        HStack(spacing: 10) {
+            CoverView(song: song, size: sidebarCoverSize)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(song.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Text(song.artist.isEmpty ? "\(model.items(of: song.id).count) 个片段" : song.artist).font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
+            Spacer(minLength: 0)
+            Button(action: toggle) {
+                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.textMuted).frame(width: 16, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).opacity(hovering || open ? 1 : 0)
+            .help(open ? "收起片段" : "展开片段")
         }
+        .padding(.vertical, 6)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -141,16 +174,25 @@ struct ItemRow: View {
     @Environment(AppModel.self) private var model
     var item: AnalysisItem
     var body: some View {
-        HStack(spacing: 6) {
-            if model.jobs[item.id] != nil { ProgressView().controlSize(.mini) } else {
-                Circle().fill(item.state == .ready ? Theme.success : Theme.textSecondary.opacity(0.5)).frame(width: 6, height: 6)
+        HStack(spacing: 10) {
+            Group {
+                if model.jobs[item.id] != nil { ProgressView().controlSize(.mini) } else { StatusDot(state: item.state) }
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(item.title).font(.control13).lineLimit(1)
-                Text("\(formatTime(us: item.trimStartUs, millis: false))–\(formatTime(us: item.trimEndUs, millis: false)) · \(item.state.display)")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-            }
+            .frame(width: sidebarCoverSize)
+            Text(item.title).font(.control13).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(item.state == .ready ? "\(formatTime(us: item.trimStartUs, millis: false))–\(formatTime(us: item.trimEndUs, millis: false))" : item.state.display)
+                .font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(1)
         }
+        .padding(.vertical, 2)
+    }
+}
+
+/// A clip's state as a dot: green once done, a quiet grey before.
+struct StatusDot: View {
+    var state: AnalysisState
+    var body: some View {
+        Circle().fill(state == .ready ? Theme.success : Theme.textMuted.opacity(0.6)).frame(width: 6, height: 6)
     }
 }
 
@@ -166,7 +208,7 @@ struct CoverView: View {
                 GeneratedCover(seed: song.title, size: size)
             }
         }
-        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: min(size * 0.22, 16), style: .continuous))
     }
 }
 

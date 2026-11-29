@@ -45,7 +45,9 @@ enum Theme {
     static let tile = dyn((0xDDD6C9, 0x2C2A27), (0xD7DCE3, 0x292C30))
     // Text
     static let textPrimary = dyn((0x1F1C17, 0xEDE9E1), (0x18191B, 0xECEEF0))
-    static let textSecondary = dyn((0x756E62, 0xA8A297), (0x6B7078, 0xA3A8AF))
+    static let textSecondary = dyn((0x5E554A, 0xA8A297), (0x565C66, 0xA3A8AF))
+    /// Meta, counts, placeholders and empty fields: a step quieter than secondary, still ~4.5:1.
+    static let textMuted = dyn((0x7B7266, 0x8A847A), (0x6F7680, 0x868C96))
     // Lines: hairlines between regions, and the edge of a control that needs one (a text field).
     static let borderSubtle = dyn((0xE6E0D6, 0x2B2926), (0xE3E5E9, 0x282B2F))
     static let controlBorder = dyn((0xD3CCBF, 0x403C37), (0xCFD3D9, 0x3C4046))
