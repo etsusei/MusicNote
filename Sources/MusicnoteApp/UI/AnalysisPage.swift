@@ -98,21 +98,27 @@ struct AnalysisHeader: View {
                 }
                 .buttonStyle(.plain).help("回到这首歌")
             }
-            TextField("片段标题", text: $title).font(.pageTitle).textFieldStyle(.plain)
-                .onSubmit { var i = item; i.title = title; model.save(i) }
-                .onAppear { title = item.title }
-            HStack(spacing: 10) {
-                Text("\(item.source.fileName) · \(formatTime(us: item.trimStartUs))–\(formatTime(us: item.trimEndUs))（\(String(format: "%.3f", item.durationUs.seconds)) 秒）")
-                    .font(.caption12).foregroundStyle(Theme.textSecondary)
-                if Pipeline.resolve(item.source) == nil {
-                    Label("原曲已移动或删除", systemImage: "exclamationmark.triangle").font(.caption12).foregroundStyle(Theme.warning)
-                    Button("重新选择原曲…") { model.relinkSource(item.id) }.buttonStyle(.borderless).font(.caption12)
+            HStack(alignment: .bottom, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("片段标题", text: $title).font(.system(size: 28, weight: .medium)).textFieldStyle(.plain)
+                        .onSubmit { var i = item; i.title = title; model.save(i) }
+                        .onAppear { title = item.title }
+                    HStack(spacing: 10) {
+                        Text(meta).font(.system(size: 13)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                            .help(item.source.fileName)
+                        if Pipeline.resolve(item.source) == nil {
+                            Label("原曲已移动或删除", systemImage: "exclamationmark.triangle").font(.caption12).foregroundStyle(Theme.warning)
+                            Button("重新选择原曲…") { model.relinkSource(item.id) }.buttonStyle(.borderless).font(.caption12)
+                        }
+                        Spacer()
+                        if item.state != .ready {
+                            StepIndicator(step: item.state.step, harmonic: item.selectedStem.map(\.isHarmonic) ?? true)
+                        }
+                    }
                 }
-                Spacer()
-                if item.state != .ready {
-                    StepIndicator(step: item.state.step, harmonic: item.selectedStem.map(\.isHarmonic) ?? true)
-                }
+                if item.state == .ready, item.separation != nil { ReselectStemsButton(item: item, compact: false) }
             }
+            .padding(.top, 2)
             if let job = model.jobs[item.id] {
                 HStack(spacing: 8) {
                     ProgressView(value: job.total.map { Double(job.completed) / Double(max(1, $0)) }).frame(width: 160)
@@ -130,7 +136,19 @@ struct AnalysisHeader: View {
                 }
             }
         }
-        .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 14)
+        .padding(.horizontal, 32).padding(.top, 12).padding(.bottom, 14)
+    }
+
+    /// One grey line: the range and length, and once analysed the key, tempo, meter and stem.
+    /// Before that the file name leads, since the clip is still being cut from it.
+    private var meta: String {
+        var parts = ["\(formatTime(us: item.trimStartUs))–\(formatTime(us: item.trimEndUs))", String(format: "%.1f 秒", item.durationUs.seconds)]
+        guard item.state == .ready else { return ([item.source.fileName] + parts).joined(separator: " · ") }
+        if let t = item.timing {
+            parts += [t.key.display.withSharps, "\(ClipCard.bpm(t.bpm)) BPM", t.meter.display + (t.meterConfirmed ? "" : " 未确认")]
+        }
+        if item.selectedStem != nil { parts.append(item.stemLabel + "轨") }
+        return parts.joined(separator: " · ")
     }
 
     private func retry(_ job: Job) {
@@ -258,7 +276,7 @@ struct SelectionStage: View {
             .padding(.top, 4)
             Spacer()
         }
-        .padding(.horizontal, 28).padding(.vertical, 24)
+        .padding(.horizontal, 32).padding(.vertical, 24)
         .onAppear { setup(); model.detectSongGrid(item.id) }
         .onChange(of: source.buffer != nil) { _, _ in setup() }
         .onChange(of: clickOn) { _, _ in updateClick() }
@@ -526,7 +544,7 @@ struct StemStage: View {
             }
             Spacer()
         }
-        .padding(.horizontal, 28).padding(.vertical, 24)
+        .padding(.horizontal, 32).padding(.vertical, 24)
         .onAppear { chosen = Set(item.selectedStems); load() }
         .onReceive(NotificationCenter.default.publisher(for: .togglePlayback)) { _ in toggle() }
     }

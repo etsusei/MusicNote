@@ -259,7 +259,7 @@ struct BarOneStage: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 28).padding(.vertical, 24)
+            .padding(.horizontal, 32).padding(.vertical, 24)
         }
     }
 }

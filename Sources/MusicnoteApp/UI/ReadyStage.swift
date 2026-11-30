@@ -14,7 +14,7 @@ struct ReadyStage: View {
                 PillTabs(titles: [item.isHarmonic ? "笔记与和弦" : "笔记", "MIDI 校对", "速度网格", "练琴"], selection: $tab)
                 Spacer()
             }
-            .padding(.horizontal, 28).padding(.bottom, 12)
+            .padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 12)
             Divider().opacity(0.6)
             switch tab {
             case 1: MidiStage(item: item, transport: transport, embedded: true)
@@ -49,7 +49,7 @@ struct NotesStage: View {
         let harmony = model.latestHarmony(item.id)
         let draft = model.harmonyDraft(item.id)
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 24) {
                 summary
                 if let sep = item.separation, sep.leadInUs == nil, item.trimStartUs > 0, let t = item.timing {
                     HStack(alignment: .top, spacing: 10) {
@@ -97,16 +97,21 @@ struct NotesStage: View {
                 if item.isHarmonic {
                     if draft != nil || (harmony.map { !$0.events.isEmpty } ?? false) {
                         // 核对中: only the checking panel. 已确定: the progression, then learning material.
-                        HarmonySection(item: item, harmony: harmony, draft: draft)
-                        if let d = draft {
-                            // Checking: the same keyboard edits the selected chord's notes.
-                            ChordKeyboardSection(item: item, harmony: d.harmony, draftNotes: model.draftNotes(d), editing: true,
-                                                 send: { playgroundSend = $0 })
+                        VStack(alignment: .leading, spacing: 12) {
+                            HarmonySection(item: item, harmony: harmony, draft: draft)
+                            if let d = draft {
+                                // Checking: the same keyboard edits the selected chord's notes.
+                                ChordKeyboardSection(item: item, harmony: d.harmony, draftNotes: model.draftNotes(d), editing: true,
+                                                     send: { playgroundSend = $0 })
+                            }
+                            if draft == nil, let h = harmony {
+                                // Event IDs (chord-01, ...) are reused across revisions; reset card state per revision.
+                                ChordKeyboardSection(item: item, harmony: h, send: { playgroundSend = $0 }).id(h.id)
+                            }
                         }
+                        .padding(.top, 16)
                         if draft == nil, let h = harmony {
-                            // Event IDs (chord-01, ...) are reused across revisions; reset card state per revision.
-                            ChordKeyboardSection(item: item, harmony: h, send: { playgroundSend = $0 }).id(h.id)
-                            SkeletonSection(item: item, harmony: h, send: { playgroundSend = $0 })
+                            SkeletonSection(item: item, harmony: h, send: { playgroundSend = $0 }).padding(.top, 16)
                         }
                     } else if model.jobs[item.id] == nil {
                         Card {
@@ -119,12 +124,12 @@ struct NotesStage: View {
                 } else {
                     Card { Text("\(item.selectedStem?.displayName ?? "")轨不做和弦、级数和骨架分析；可以写笔记、打标签并在聊天里引用。").foregroundStyle(Theme.textSecondary) }
                 }
-                DrumExtractSection(item: item)
-                tags
-                NotesEditor(item: item)
-                actions
+                DrumExtractSection(item: item).padding(.top, 16)
+                tags.padding(.top, 16)
+                NotesEditor(item: item).padding(.top, 16)
+                actions.padding(.top, 16)
             }
-            .padding(.horizontal, 28).padding(.vertical, 24)
+            .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 40)
         }
         .defaultScrollAnchor(.top)
         .sheet(item: $playgroundSend) { req in PlaygroundSendSheet(request: req).environment(model) }
@@ -148,42 +153,30 @@ struct NotesStage: View {
         return (top.key, top.reasons)
     }
 
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// The key check, when there is one. The clip's facts (key, tempo, meter, stem) are in the header.
+    @ViewBuilder private var summary: some View {
         // The model's check (made with the current key) comes first; otherwise the chord-based estimate.
         if let sk = model.latestSkeleton(item.id), let ks = sk.keySuggestion, !ks.agreesWithCurrent, let k = ks.key,
            sk.keyUsed == item.timing?.key.display, k != item.timing?.key {
-            KeyCorrectionCard(title: "调性可能设错了：更像 \(ks.modeName.isEmpty ? k.display : ks.modeName)", reason: ks.reason,
-                              apply: { model.applyKey(item.id, k) }, applyTitle: "改为 \(k.display) 并重新分析",
+            KeyCorrectionCard(title: "调性可能设错了：更像 \((ks.modeName.isEmpty ? k.display : ks.modeName).withSharps)", reason: ks.reason.withSharps,
+                              apply: { model.applyKey(item.id, k) }, applyTitle: "改为 \(k.display.withSharps)并重新分析",
                               dismiss: { var x = sk; x.keySuggestion = nil; try? model.store.save(x); model.dataVersion += 1 })
         } else if let (k, reasons) = chordKeyHint {
-            KeyCorrectionCard(title: "从和弦看更像 \(k.display)", reason: reasons.joined(separator: "；"),
-                              apply: { model.applyKey(item.id, k) }, applyTitle: "改为 \(k.display) 并重新分析", dismiss: nil)
-        }
-        HStack(spacing: 10) {
-            Text("\(formatTime(us: item.trimStartUs))–\(formatTime(us: item.trimEndUs))").font(.mono13)
-            if let t = item.timing {
-                StatusPill(text: t.key.display)
-                StatusPill(text: String(format: "%.1f BPM", t.bpm))
-                StatusPill(text: t.meter.display + (t.meterConfirmed ? "" : "（未确认）"))
-            }
-            if item.selectedStem != nil { StatusPill(text: item.stemLabel + "轨") }
-            Spacer()
-            if item.separation != nil { ReselectStemsButton(item: item, compact: false) }
-        }
+            KeyCorrectionCard(title: "从和弦看更像 \(k.display.withSharps)", reason: reasons.joined(separator: "；").withSharps,
+                              apply: { model.applyKey(item.id, k) }, applyTitle: "改为 \(k.display.withSharps)并重新分析", dismiss: nil)
         }
     }
 
     private var tags: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "手动标签", subtitle: "只由你填写；跨歌检索以这里为准。")
+            Text("手动标签").font(.sectionHeading).help("只由你填写，跨歌检索以这里为准")
             HStack(alignment: .top) {
-                Text("片段").font(.caption12).foregroundStyle(Theme.textSecondary).frame(width: 40, alignment: .leading)
+                Text("片段").font(.caption12).foregroundStyle(Theme.textMuted).frame(width: 40, alignment: .leading)
                 TagEditor(tags: Binding(get: { item.tags }, set: { var i = item; i.tags = $0; model.save(i) }), placeholder: "如 Neo-Soul、律动")
             }
             if item.isHarmonic {
                 HStack(alignment: .top) {
-                    Text("骨架").font(.caption12).foregroundStyle(Theme.textSecondary).frame(width: 40, alignment: .leading)
+                    Text("骨架").font(.caption12).foregroundStyle(Theme.textMuted).frame(width: 40, alignment: .leading)
                     TagEditor(tags: Binding(get: { item.skeletonTags }, set: { var i = item; i.skeletonTags = $0; model.save(i) }), placeholder: "如 4-5-3-6")
                 }
             }
@@ -191,7 +184,7 @@ struct NotesStage: View {
     }
 
     private var actions: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button("导出校正 MIDI…") { exportMidi() }.buttonStyle(SecondaryButtonStyle())
             if item.isHarmonic, model.latestHarmony(item.id) != nil {
                 Button("完整进行送入 Playground…") { playgroundSend = PlaygroundSendRequest(itemId: item.id, kind: .progression) }
@@ -199,10 +192,12 @@ struct NotesStage: View {
             }
             Spacer()
             if item.timing != nil, model.confirmedMidi(item) != nil {
-                Button("重新选择第 1 小节…") { pickingBarOne = true }.buttonStyle(.borderless).font(.caption12)
+                Button("重新选择第 1 小节…") { pickingBarOne = true }.buttonStyle(.plain).font(.caption12).foregroundStyle(Theme.textSecondary)
                     .help("对着 MIDI 指认第 1 小节从哪个音开始")
             }
         }
+        .padding(.top, 20)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.borderSubtle).frame(height: 1) }
         .sheet(isPresented: $pickingBarOne) {
             BarOneView(item: item, confirmTitle: "就从这里开始",
                        onConfirm: { us in model.changeBarOne(item.id, atUs: us); pickingBarOne = false },
@@ -264,19 +259,20 @@ struct ChordKeyboardSection: View {
         let shown = current.flatMap { HeardVoicing.pitches($0, notes: notes, beatUs: beatUs) } ?? lit?.pitches ?? []
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("键盘").font(.system(size: 15, weight: .semibold))
+                Text("键盘").font(.sectionHeading)
                 if let ev = current, lit != nil {
-                    Text(ev.symbol ?? "未确定").font(.system(size: 20, weight: .semibold))
+                    // The chord sounding now: amber like its name on the sheet above.
+                    Text((ev.symbol ?? "未确定").withSharps).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.accent)
                     if let d = ev.degree?.display { Text(d).font(.control13).foregroundStyle(Theme.textSecondary) }
                     if let g = grid {
                         let at = BarEvidence.readingStart(ev, grid: g).us
-                        Text(harmony.position(of: at, grid: g)).font(.caption12).foregroundStyle(Theme.textSecondary)
+                        Text(harmony.position(of: at, grid: g)).font(.caption12).foregroundStyle(Theme.textMuted)
                     }
-                    Text(shown.map { Pitch.noteName($0, flats: flats) }.joined(separator: " "))
-                        .font(.mono13).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    Text(shown.map { Pitch.noteName($0, flats: flats).withSharps }.joined(separator: " "))
+                        .font(.mono13).foregroundStyle(Theme.textMuted).lineLimit(1)
                 } else {
-                    Text(editing ? "点上面的和弦选中它，再在键盘上点琴键加音或去音" : "点上面的和弦或播放原曲和和弦，按下的键会亮在这里")
-                        .font(.caption12).foregroundStyle(Theme.textSecondary)
+                    Text(editing ? "点上面的和弦选中它，再在键盘上点琴键加音或去音" : "点和弦或播放时，按下的键亮在这里")
+                        .font(.caption12).foregroundStyle(Theme.textMuted)
                 }
                 Spacer()
                 if let ev = current, !editing {
@@ -284,7 +280,7 @@ struct ChordKeyboardSection: View {
                         Button("加入学习收藏") { collect(ev) }
                         Button("送入 Playground…") { send(PlaygroundSendRequest(itemId: item.id, kind: .chord(ev.id))) }
                     } label: { Image(systemName: "ellipsis.circle") }
-                        .menuStyle(.borderlessButton).frame(width: 28)
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
                 }
             }
             if editing, let ev = current {
@@ -325,7 +321,7 @@ struct ChordKeyboardSection: View {
                 }
                 .help(editing ? "点琴键给选中的和弦加音或去音；圆圈是上一个和弦的键" : "点琴键听这个音；亮着的和弦可以拖进灵感进行；圆圈是上一个和弦的键")
         }
-        .padding(16)
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 20)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
         .accessibilityElement(children: .combine)
     }
@@ -352,16 +348,20 @@ struct SkeletonSection: View {
 
     var body: some View {
         let sk = model.latestSkeleton(item.id)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SectionHeader(title: "LLM 骨架与解释", subtitle: "模型给的是建议与解释，不会自动成为你的标签，也不会改 MIDI。")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("骨架与解释").font(.sectionHeading).help("模型给的是建议与解释，不会自动成为你的标签，也不会改 MIDI")
                 Spacer()
-                Picker("", selection: $provider) {
-                    ForEach(Array(model.providers.keys.sorted()), id: \.self) { id in
-                        Text("\(model.providers[id]!.displayName)（\(model.providerStatus[id]?.state.display ?? "…")）").tag(id)
+                Menu {
+                    Picker("", selection: $provider) {
+                        ForEach(Array(model.providers.keys.sorted()), id: \.self) { id in
+                            Text("\(model.providers[id]!.displayName)（\(model.providerStatus[id]?.state.display ?? "…")）").tag(id)
+                        }
                     }
-                }.frame(width: 220)
-                .onAppear { if provider.isEmpty { provider = model.settings.defaultProvider } }
+                    .pickerStyle(.inline).labelsHidden()
+                } label: { QuietMenuLabel(text: providerLabel) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("用哪个模型生成")
                 if model.skeletonRunning.contains(item.id) {
                     ProgressView().controlSize(.small); Text("生成中").font(.caption12)
                 } else {
@@ -373,35 +373,33 @@ struct SkeletonSection: View {
                 if sk.status == .failed {
                     Card { Label(sk.error ?? "生成失败", systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning) }
                 } else if sk.status == .succeeded {
-                    Card {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                StatusPill(text: "\(model.providers[sk.provider]?.displayName ?? sk.provider) · \(sk.model)")
-                                if sk.harmonyRevision != harmony.revision { StatusPill(text: "基于旧版和声", color: Theme.warning) }
-                                if sk.unstructured { StatusPill(text: "未结构化回答", color: Theme.warning) }
-                                Spacer()
-                                if !sk.backboneEventIds.isEmpty {
-                                    Button("骨架送入 Playground…") { send(PlaygroundSendRequest(itemId: item.id, kind: .skeleton)) }
-                                        .buttonStyle(SecondaryButtonStyle(compact: true))
+                    VStack(alignment: .leading, spacing: 24) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Text(([model.providers[sk.provider]?.displayName ?? sk.provider, sk.model] + (sk.keyUsed.map { ["按 \($0.withSharps) 分析"] } ?? [])).joined(separator: " · "))
+                                        .foregroundStyle(Theme.textMuted)
+                                    if sk.harmonyRevision != harmony.revision { Text("基于旧版和声").foregroundStyle(Theme.warning) }
+                                    if sk.unstructured { Text("未结构化回答").foregroundStyle(Theme.warning) }
+                                    Spacer()
+                                    if !sk.backboneEventIds.isEmpty {
+                                        Button("骨架送入 Playground…") { send(PlaygroundSendRequest(itemId: item.id, kind: .skeleton)) }
+                                            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
+                                    }
                                 }
-                            }
-                            if (sk.numberPattern ?? "").isEmpty == false || (sk.summary ?? "").isEmpty == false {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if let np = sk.numberPattern, !np.isEmpty {
-                                        Text(np).font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.accent)
-                                    }
-                                    if let summary = sk.summary, !summary.isEmpty {
-                                        Text(summary).font(.system(size: 15, weight: .semibold))
-                                    }
-                                    if let used = sk.keyUsed { Text("按 \(used) 分析").font(.caption12).foregroundStyle(Theme.textSecondary) }
+                                .font(.caption12)
+                                if let np = sk.numberPattern, !np.isEmpty {
+                                    Text(np).font(.system(size: 28, weight: .medium)).tracking(0.5).monospacedDigit()
+                                }
+                                if let summary = sk.summary, !summary.isEmpty {
+                                    Text(summary.withSharps).font(.system(size: 15)).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                             if !sk.backboneEventIds.isEmpty {
                                 let byId = Dictionary(uniqueKeysWithValues: harmony.events.map { ($0.id, $0) })
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text("骨架").font(.caption12).foregroundStyle(Theme.textSecondary)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(sk.backboneEventIds.map { id in (byId[id]?.symbol ?? "?") }.joined(separator: " → "))
+                                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                    Text("骨架").font(.caption12).foregroundStyle(Theme.textMuted).frame(width: 40, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(sk.backboneEventIds.map { id in (byId[id]?.symbol ?? "?").withSharps }.joined(separator: " → "))
                                             .font(.system(size: 15, weight: .medium))
                                         Text(sk.backboneEventIds.map { id in byId[id]?.degree?.display ?? "?" }.joined(separator: " → "))
                                             .font(.control13).foregroundStyle(Theme.textSecondary)
@@ -419,34 +417,48 @@ struct SkeletonSection: View {
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     }
-                                    .font(.caption12)
+                                    .font(.caption12).foregroundStyle(Theme.textSecondary)
                                 }
                                 if let vs = sk.voicings, !vs.isEmpty {
                                     VoicingList(item: item, harmony: harmony, voicings: vs)
                                 }
                                 if let a = sk.alternatives.first {
-                                    Text("另一种看法：" + a.backboneEventIds.map { byId[$0]?.symbol ?? "?" }.joined(separator: " → ") + "。\(a.reason)")
-                                        .font(.caption12)
+                                    Text("另一种看法：" + a.backboneEventIds.map { (byId[$0]?.symbol ?? "?").withSharps }.joined(separator: " → ") + "。\(a.reason.withSharps)")
+                                        .font(.control13).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                             RichTextView(text: sk.explanation, linkedEvents: linked)
+                                .padding(.top, 20)
+                                .overlay(alignment: .top) { Rectangle().fill(Theme.borderSubtle).frame(height: 1) }
                             if let tags = sk.error, tags.hasPrefix("建议标签：") {
-                                HStack {
-                                    Text("模型建议的标签（点击才会加入）：").font(.caption12).foregroundStyle(Theme.textSecondary)
+                                HStack(spacing: 8) {
+                                    Text("建议标签").font(.caption12).foregroundStyle(Theme.textMuted)
+                                        .help("模型的建议，点了才会加入骨架标签")
                                     ForEach(tags.dropFirst(5).split(separator: "、").map(String.init), id: \.self) { t in
-                                        Button(t) { var i = item; if !i.skeletonTags.contains(t) { i.skeletonTags.append(t); model.save(i) } }
-                                            .buttonStyle(SecondaryButtonStyle(compact: true))
+                                        Button { var i = item; if !i.skeletonTags.contains(t) { i.skeletonTags.append(t); model.save(i) } } label: {
+                                            Label(t, systemImage: "plus").labelStyle(.titleAndIcon)
+                                        }
+                                        .buttonStyle(SecondaryButtonStyle(compact: true))
                                     }
                                 }
                             }
-                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 24)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
                 }
             } else if !model.skeletonRunning.contains(item.id) {
-                Text("尚未生成。连接 Codex 或 Claude Code 后可生成；不连接也不影响笔记和标签。").font(.caption12).foregroundStyle(Theme.textSecondary)
+                Text("还没生成。连接 Codex 或 Claude Code 后可以生成，不连接也不影响笔记和标签").font(.caption12).foregroundStyle(Theme.textMuted)
             }
         }
         .onAppear { if provider.isEmpty { provider = model.settings.defaultProvider } }
+    }
+
+    /// The chosen provider's name; its state only when it can't be used right now.
+    private var providerLabel: String {
+        guard let p = model.providers[provider] else { return "选择模型" }
+        let state = model.providerStatus[provider]?.state
+        return p.displayName + (state == .connected ? "" : "（\(state?.display ?? "…")）")
     }
 
     private var linked: [String: String] {
@@ -472,16 +484,17 @@ struct NotesEditor: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                SectionHeader(title: "自由笔记", subtitle: "和声、旋律听感、voicing、配器、编曲、混音和练习想法。和弦名会自动变成可试听的卡片。")
+                Text("自由笔记").font(.sectionHeading)
+                    .help("和声、旋律听感、voicing、配器、编曲、混音和练习想法。和弦名会自动变成可试听的卡片")
                 Spacer()
                 // Preview by default; editing is an explicit step.
                 if editing {
                     Button("完成") { saveNow(); editing = false }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.return, modifiers: .command)
                 } else {
                     Button { editing = true; focused = true } label: { Label("编辑", systemImage: "square.and.pencil") }
-                        .buttonStyle(SecondaryButtonStyle(compact: true))
+                        .buttonStyle(.plain).font(.caption12).foregroundStyle(Theme.textSecondary)
                 }
             }
             if editing {
@@ -493,7 +506,14 @@ struct NotesEditor: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.controlBorder.opacity(0.5)))
                 Text("⌘↩ 完成").font(.caption12).foregroundStyle(Theme.textSecondary)
             } else if text.isEmpty {
-                Card { Text("还没有笔记，点“编辑”开始写。").foregroundStyle(Theme.textSecondary).frame(maxWidth: .infinity, alignment: .leading) }
+                Button { editing = true; focused = true } label: {
+                    Text("还没有笔记，点这里开始写").font(.control13).foregroundStyle(Theme.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.vertical, 16)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             } else {
                 Card { RichTextView(text: text).frame(maxWidth: .infinity, alignment: .leading) }
             }
@@ -714,21 +734,24 @@ struct KeyCorrectionCard: View {
     var apply: () -> Void
     var applyTitle: String
     var dismiss: (() -> Void)?
+    /// The block it rests on: the page's surface, or a raised step inside a panel.
+    var fill: Color = Theme.surface
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "tuningfork").foregroundStyle(Theme.warning)
+        HStack(alignment: .top, spacing: 12) {
+            Circle().fill(Theme.warning).frame(width: 6, height: 6).padding(.top, 6)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                if !reason.isEmpty { Text(reason).font(.caption12).foregroundStyle(Theme.textSecondary) }
-                HStack {
-                    Button(applyTitle, action: apply).buttonStyle(SecondaryButtonStyle(compact: true))
-                    if let dismiss { Button("保持当前调", action: dismiss).buttonStyle(.borderless).font(.caption12) }
-                }
+                Text(title).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                if !reason.isEmpty { Text(reason).font(.control13).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true) }
             }
-            Spacer()
+            Spacer(minLength: 16)
+            HStack(spacing: 12) {
+                Button(applyTitle, action: apply).buttonStyle(SecondaryButtonStyle(compact: true))
+                if let dismiss { Button("保持当前调", action: dismiss).buttonStyle(.plain).font(.caption12).foregroundStyle(Theme.textSecondary) }
+            }
+            .fixedSize()
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.warning.opacity(0.1)))
+        .padding(.horizontal, 20).padding(.vertical, 16)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
     }
 }
 
@@ -742,23 +765,25 @@ struct VoicingList: View {
     var body: some View {
         let byId = Dictionary(uniqueKeysWithValues: harmony.events.map { ($0.id, $0) })
         let notes = model.confirmedMidi(item)?.notes ?? []
-        VStack(alignment: .leading, spacing: 6) {
-            Text("值得学的 voicing").font(.system(size: 13, weight: .semibold))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("值得学的 voicing").font(.system(size: 13, weight: .medium))
             ForEach(voicings, id: \.eventId) { v in
                 if let e = byId[v.eventId] {
                     let members = notes.filter { e.noteIds.contains($0.id) }
                     let pitches = Array(Set(members.map(\.pitch))).sorted()
                     HStack(alignment: .top, spacing: 10) {
-                        Button { AudioEngine.shared.playChord(pitches) } label: { Image(systemName: "play.circle") }
-                            .buttonStyle(.borderless).help("按实际按法发声")
+                        Button { AudioEngine.shared.playChord(pitches) } label: {
+                            Image(systemName: "play.circle").font(.system(size: 15)).foregroundStyle(Theme.textSecondary).contentShape(Rectangle())
+                        }
+                            .buttonStyle(.plain).help("按实际按法发声")
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(e.symbol ?? "?").font(.system(size: 14, weight: .semibold))
-                                Text(item.timing.map { harmony.position(of: e.startUs, grid: $0.grid) } ?? "").font(.caption12).foregroundStyle(Theme.textSecondary)
-                                Text(pitches.map { Pitch.noteName($0, flats: Pitch.prefersFlats(item.timing?.key)) }.joined(separator: " – "))
-                                    .font(.mono13).foregroundStyle(Theme.accent)
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text((e.symbol ?? "?").withSharps).font(.system(size: 14, weight: .medium))
+                                Text(item.timing.map { harmony.position(of: e.startUs, grid: $0.grid) } ?? "").font(.caption12).foregroundStyle(Theme.textMuted)
+                                Text(pitches.map { Pitch.noteName($0, flats: Pitch.prefersFlats(item.timing?.key)).withSharps }.joined(separator: " "))
+                                    .font(.mono13).foregroundStyle(Theme.textSecondary)
                             }
-                            Text(v.description).font(.caption12).foregroundStyle(Theme.textSecondary)
+                            Text(v.description.withSharps).font(.control13).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .contentShape(Rectangle())

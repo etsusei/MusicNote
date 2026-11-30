@@ -24,6 +24,8 @@ enum DebugSnapshot {
             if env["MUSICNOTE_HIDE_CHAT"] != nil { model.showRight = false }
             for (i, r) in routes.enumerated() {
                 apply(r, model)
+                // MUSICNOTE_EDIT=1: open the clip's harmony for checking (修改), to see the editable bars.
+                if env["MUSICNOTE_EDIT"] != nil, case .analysis(let id)? = model.route { model.beginEditing(id) }
                 if model.practicing != nil, env["MUSICNOTE_PRACTICE_DRIVE"] != nil { await DebugPractice.drive(dir: dir) }
                 // MUSICNOTE_LIGHT=<n>: light chord n of the clip's harmony (chord n-1 as the shadow).
                 if let n = env["MUSICNOTE_LIGHT"].flatMap(Int.init), case .analysis(let id)? = model.route,
@@ -69,11 +71,12 @@ enum DebugSnapshot {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && (title == nil || $0.title == title) }),
               let view = window.contentView else { return }
         if let y = ProcessInfo.processInfo.environment["MUSICNOTE_SCROLLY"].flatMap(Double.init) {
-            func deepest(_ v: NSView) -> NSScrollView? {
-                for sv in v.subviews { if let f = deepest(sv) { return f } }
-                return (v as? NSScrollView).flatMap { ($0.documentView?.bounds.height ?? 0) > 1500 ? $0 : nil }
+            // The page's own scroll view: the widest long one, so the sidebar's list is skipped.
+            func longScrolls(_ v: NSView) -> [NSScrollView] {
+                let mine = (v as? NSScrollView).flatMap { ($0.documentView?.bounds.height ?? 0) > 1500 ? [$0] : nil } ?? []
+                return v.subviews.flatMap(longScrolls) + mine
             }
-            if let sv = deepest(view), let doc = sv.documentView {
+            if let sv = longScrolls(view).max(by: { $0.frame.width < $1.frame.width }), let doc = sv.documentView {
                 doc.scroll(NSPoint(x: 0, y: doc.isFlipped ? y : max(0, doc.bounds.height - sv.contentSize.height - y)))
                 view.layoutSubtreeIfNeeded()
             }

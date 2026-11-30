@@ -86,6 +86,24 @@ enum Theme {
     static func ns(_ c: Color) -> NSColor { NSColor(c) }
 }
 
+extension String {
+    /// Sharps as the music sign for display ("F#m7" → "F♯m7").
+    var withSharps: String { replacingOccurrences(of: "#", with: "♯") }
+}
+
+/// A provider or model picker that reads as quiet text with a chevron, not a pop-up button.
+struct QuietMenuLabel: View {
+    var text: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(text)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        }
+        .font(.caption12).foregroundStyle(Theme.textSecondary)
+        .frame(height: 26).contentShape(Rectangle())
+    }
+}
+
 extension NSColor {
     convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -96,6 +114,8 @@ extension NSColor {
 extension Font {
     static let pageTitle = Font.system(size: 26, weight: .semibold).width(.standard)
     static let sectionTitle = Font.system(size: 15, weight: .semibold)
+    /// Section titles on the redone pages (曲库页, 片段分析页): size carries the hierarchy, not weight.
+    static let sectionHeading = Font.system(size: 15, weight: .medium)
     static let body14 = Font.system(size: 14)
     static let control13 = Font.system(size: 13)
     static let caption12 = Font.system(size: 12)

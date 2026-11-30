@@ -84,7 +84,7 @@ private struct ModelChecks: View {
             if !auto.summary.isEmpty { Text(auto.summary).font(.system(size: 13, weight: .medium)) }
             if let k = auto.key, let key = k.key, key != item.timing?.key {
                 KeyCorrectionCard(title: "调性检查：模型判断是 \(k.modeName.isEmpty ? key.display : k.modeName)，和你设定的 \(item.timing?.key.display ?? "") 不同", reason: k.reason,
-                                  apply: { model.applyKey(item.id, key) }, applyTitle: "改为 \(key.display)", dismiss: nil)
+                                  apply: { model.applyKey(item.id, key) }, applyTitle: "改为 \(key.display)", dismiss: nil, fill: Theme.surfaceRaised)
             } else if let k = auto.key {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.success)
@@ -153,9 +153,14 @@ private struct ConfirmedPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("完整进行").font(.system(size: 15, weight: .semibold))
+        let grid = HarmonySection.grid(item, harmony)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("完整进行").font(.sectionHeading)
+                if let g = grid, let end = harmony.events.map(\.endUs).max() {
+                    let bars = Int(floor((g.q(atUs: end - 1) - g.barAnchorQ) / g.meter.quarterBeatsPerBar)) + 1
+                    Text("\(bars) 小节").font(.control13).monospacedDigit().foregroundStyle(Theme.textMuted)
+                }
                 Spacer()
                 Button {
                     if playing { model.stopPlayAlong() } else { model.playAlong(item.id, harmony: harmony) }
@@ -164,15 +169,18 @@ private struct ConfirmedPanel: View {
                 HStack(spacing: 4) {
                     Image(systemName: originalGain == 0 ? "speaker.slash" : "speaker.wave.2").font(.system(size: 11))
                         .foregroundStyle(Theme.textSecondary)
-                    Slider(value: $originalGain, in: 0...1).tint(Theme.accent).frame(width: 90)
+                    Slider(value: $originalGain, in: 0...1).tint(Theme.controlTint).controlSize(.small).frame(width: 90)
                         .onChange(of: originalGain) { _, g in model.setPlayAlongOriginalGain(Float(g)) }
                 }
                 .help("原曲音量（和弦音量不变）")
-                Button("修改") { model.stopPlayAlong(); model.beginEditing(item.id) }.buttonStyle(SecondaryButtonStyle(compact: true))
+                Button("修改") { model.stopPlayAlong(); model.beginEditing(item.id) }
+                    .buttonStyle(.plain).font(.caption12).foregroundStyle(Theme.textSecondary)
                     .help("打开核对：改完点确定才生效")
             }
-            Text(harmony.events.map { ($0.symbol ?? "未确定") }.joined(separator: "  →  ")).font(.system(size: 15, weight: .medium)).textSelection(.enabled)
-            if let g = HarmonySection.grid(item, harmony) {
+            // The same chords as one line of text, quiet, there to select and copy.
+            Text(harmony.events.map { ($0.symbol ?? "未确定").withSharps }.joined(separator: " → ")).font(.control13)
+                .foregroundStyle(Theme.textMuted).textSelection(.enabled)
+            if let g = grid {
                 // The sounding chord, else the one last pressed (still lit on the keyboard).
                 BarProgressionView(item: item, harmony: harmony, auto: harmony.auto, grid: g,
                                    playingId: soundingId ?? (model.litChord?.itemId == item.id ? model.litChord?.eventId : nil),

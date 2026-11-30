@@ -35,26 +35,32 @@ struct AutoAnalysisSection: View {
         let running = model.autoTasks[item.id] != nil
         let run = model.latestAutoRun(item.id)
         let unchecked = model.uncheckedRun(item.id)
+        // Once the clip has chords this is a second opinion, so it steps back to one quiet row
+        // and leaves the amber to the chords; before that it is the way to get them.
+        let compact = model.latestHarmony(item.id).map { !$0.events.isEmpty } ?? false
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("模型自主分析").font(.system(size: 14, weight: .semibold))
-                Text("Logic 候选 + 双转录 + 局部复核，结果交给你核对").font(.caption12).foregroundStyle(Theme.textSecondary)
+            HStack(spacing: 12) {
+                Text("模型自主分析").font(compact ? .system(size: 13, weight: .medium) : .sectionHeading)
+                Text("Logic 候选 + 双转录 + 局部复核，结果交给你核对").font(compact ? .control13 : .caption12).foregroundStyle(Theme.textMuted)
                 Spacer()
                 if running {
                     ProgressView().controlSize(.small)
                     Button("停止") { model.cancelAutoAnalysis(item.id) }.buttonStyle(SecondaryButtonStyle(compact: true))
                 } else {
-                    Picker("", selection: $providerId) {
-                        ForEach(Self.providers, id: \.0) { p in
-                            Text(p.1 + (model.providerStatus[p.0]?.state == .connected ? "" : "（未连接）")).tag(p.0)
+                    Menu {
+                        Picker("", selection: $providerId) {
+                            ForEach(Self.providers, id: \.0) { p in
+                                Text(p.1 + (model.providerStatus[p.0]?.state == .connected ? "" : "（未连接）")).tag(p.0)
+                            }
                         }
-                    }
-                    .labelsHidden().frame(width: 150)
-                    .help("模型和推理强度沿用设置里给这个客户端选的")
-                    Button("开始分析") { if model.harmonyDraft(item.id) != nil { confirmReplace = true } else { start() } }
-                        .buttonStyle(PrimaryButtonStyle())
+                        .pickerStyle(.inline).labelsHidden()
+                    } label: { QuietMenuLabel(text: providerName + (connected ? "" : "（未连接）")) }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .help("模型和推理强度沿用设置里给这个客户端选的")
+                    let startButton = Button("开始分析") { if model.harmonyDraft(item.id) != nil { confirmReplace = true } else { start() } }
                         .disabled(!connected)
                         .help(connected ? "使用 \(providerName)（\(model.settings.providerModels[providerId] ?? "默认模型")）" : "需要先连接 \(providerName)")
+                    if compact { startButton.buttonStyle(SecondaryButtonStyle(compact: true)) } else { startButton.buttonStyle(PrimaryButtonStyle()) }
                 }
             }
             if let run, running || run.status != .succeeded {
@@ -68,8 +74,10 @@ struct AutoAnalysisSection: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+        .padding(.horizontal, compact ? 0 : 20).padding(.vertical, compact ? 12 : 16)
+        .background { if !compact { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface) } }
+        .overlay(alignment: .top) { if compact { Rectangle().fill(Theme.borderSubtle).frame(height: 1) } }
+        .overlay(alignment: .bottom) { if compact { Rectangle().fill(Theme.borderSubtle).frame(height: 1) } }
         .confirmationDialog("正在核对的修改会被新结果替换", isPresented: $confirmReplace) {
             Button("开始分析，替换当前草稿") { start() }
             Button("取消", role: .cancel) {}

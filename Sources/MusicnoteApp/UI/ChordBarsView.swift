@@ -31,6 +31,7 @@ struct BarProgressionView: View {
     @AppStorage("foldPushes") private var foldPushes = true
     @ViewState private var selected: String?
     @ViewState private var hovered: String?
+    @ViewState private var hoveredBar: Int?
     @ViewState private var plus: (bar: Int, us: Int64)?
     /// Transient: resets by itself when the gesture ends or is cancelled (no stuck ghosts).
     @GestureState private var drag: DragState?
@@ -76,18 +77,21 @@ struct BarProgressionView: View {
         let bars = barCount
         VStack(alignment: .leading, spacing: 8) {
             if editable { toolbar }
-            // Four equal columns; the "+" takes the next slot at full size so every row lines up.
-            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            // One sheet, four bars a row, bar lines between them and a final double bar. The "+"
+            // takes the next slot at full size so every row lines up.
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(Array(stride(from: 1, through: bars + (editable ? 1 : 0), by: 4)), id: \.self) { first in
                     GridRow {
                         ForEach(first..<(first + 4), id: \.self) { slot in
                             if slot <= bars { barCell(slot) }
-                            else if slot == bars + 1 && editable { addBarButton }
+                            else if slot == bars + 1 && editable { addBarButton.padding(8) }
                             else { Color.clear.gridCellUnsizedAxes(.vertical) }
                         }
                     }
                 }
             }
+            .padding(.horizontal, 20).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
         }
         .coordinateSpace(name: "bars")
         .onPreferenceChange(CellFramesKey.self) { frames = $0 }
@@ -148,13 +152,18 @@ struct BarProgressionView: View {
         let s = BarEvidence.barStartUs(bar, grid: grid), e = BarEvidence.barStartUs(bar + 1, grid: grid)
         let span = Double(e - s)
         let segs = reading.filter { $0.s < e && $0.e > s }
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
                 Button {
                     if let onBarTap { onBarTap(bar) } else { model.audition(item.id, startUs: max(0, s), endUs: min(item.durationUs, e), original: true) }
                 } label: {
-                    HStack(spacing: 3) { Text("\(bar)").font(.system(size: 11, weight: .semibold)); Image(systemName: onBarTap == nil ? "speaker.wave.2" : "play").font(.system(size: 9)) }
-                }.buttonStyle(.borderless).foregroundStyle(Theme.textSecondary)
+                    HStack(spacing: 3) {
+                        Text("\(bar)").font(.system(size: 11)).monospacedDigit()
+                        Image(systemName: onBarTap == nil ? "speaker.wave.2" : "play.fill").font(.system(size: 8))
+                            .opacity(hoveredBar == bar ? 1 : 0)
+                    }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(hoveredBar == bar ? Theme.textSecondary : Theme.textMuted)
                     .help(onBarTap == nil ? "听原曲第 \(bar) 小节" : "从第 \(bar) 小节起播放原曲和和弦；拖进灵感进行就是整小节")
                     .onDrag { editable ? NSItemProvider() : provider(barPayload(bar)) }
                 Spacer()
@@ -170,7 +179,7 @@ struct BarProgressionView: View {
                 ZStack(alignment: .topLeading) {
                     if editable { emptyLayer(bar: bar, s: s, e: e, span: span, width: w) }
                     ForEach(1..<Int(grid.meter.quarterBeatsPerBar.rounded()), id: \.self) { b in
-                        Rectangle().fill(Theme.borderSubtle).frame(width: 1, height: 6)
+                        Rectangle().fill(Theme.textPrimary.opacity(0.14)).frame(width: 1, height: 6)
                             .offset(x: w * CGFloat(Double(b) / grid.meter.quarterBeatsPerBar), y: geo.size.height - 6)
                             .allowsHitTesting(false)
                     }
@@ -203,11 +212,18 @@ struct BarProgressionView: View {
                 }
                 .background(GeometryReader { g in Color.clear.preference(key: CellFramesKey.self, value: [bar: g.frame(in: .named("bars"))]) })
             }
-            .frame(height: 50)
+            .frame(height: editable ? 50 : 52)
         }
-        .padding(6)
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface))
+        .contentShape(Rectangle())
+        .onHover { hoveredBar = $0 ? bar : (hoveredBar == bar ? nil : hoveredBar) }
+        .overlay(alignment: .leading) { BarLine() }
+        .overlay(alignment: .trailing) {
+            // The end of a row, and a double bar after the last bar.
+            if bar == barCount { HStack(spacing: 2) { BarLine(); BarLine(width: 3) } }
+            else if bar % 4 == 0 { BarLine() }
+        }
         // The name popover points at this bar's edge, under where the "+" or the chord was.
         .popover(isPresented: Binding(get: { popoverAt?.bar == bar && (renaming != nil || pendingAdd != nil) },
                                       set: { if !$0 { renaming = nil; pendingAdd = nil; popoverAt = nil } }),
@@ -250,6 +266,9 @@ struct BarProgressionView: View {
         let isSelected = editable && selected == ev.id
         let isHovered = editable && hovered == ev.id
         let isPlaying = playingId == ev.id
+        if !editable {
+            sheetChip(ev, strong: strong, continued: continued, pushed: pushed, isPlaying: isPlaying, info: info)
+        } else {
         let label = HStack(spacing: 2) {
             Text(continued ? "↳" : Self.breakable(ev.symbol ?? "?")).font(.system(size: strong ? 13 : 11, weight: strong ? .semibold : .medium))
                 .lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
@@ -266,7 +285,6 @@ struct BarProgressionView: View {
         .foregroundStyle(isPlaying ? Theme.onAccent : Theme.chipText.opacity(continued ? 0.6 : 1))
         .animation(.easeOut(duration: 0.12), value: isPlaying)
         .help("\(ev.symbol ?? "?")（\(info?.roleDisplay ?? "")）：\(info?.reason ?? "")" + (pushed ? "\n提前一个八分音符按下（按它进入的拍子显示）" : ""))
-        if editable {
             label
                 .contentShape(Rectangle())
                 .onContinuousHover(coordinateSpace: .local) { phase in
@@ -293,10 +311,33 @@ struct BarProgressionView: View {
                         edit? { st, g, _ in try HarmonyEdit.delete(&st, id: id, grid: g) }
                     }.disabled(harmony.events.count < 2)
                 }
-        } else {
-            Button { play(ev) } label: { label }.buttonStyle(.plain)
-                .onDrag { provider(chordPayload(ev)) }   // into 灵感进行
         }
+    }
+
+    /// A chord on the read-only sheet: just its name, like a lead sheet. A passing chord is
+    /// smaller and quieter; the sounding one turns amber with a line under its length.
+    private func sheetChip(_ ev: ChordEvent, strong: Bool, continued: Bool, pushed: Bool, isPlaying: Bool, info: AutoChordInfo?) -> some View {
+        let color = isPlaying ? Theme.accent : (continued ? Theme.textMuted : (strong ? Theme.textPrimary : Theme.textSecondary))
+        return Button { play(ev) } label: {
+            HStack(spacing: 3) {
+                Text(continued ? "↳" : (ev.symbol ?? "?").withSharps)
+                    .font(.system(size: strong && !continued ? 20 : 15, weight: strong && !continued ? .medium : .regular))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                if pushed && !continued {
+                    Image(systemName: "arrow.uturn.backward").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                }
+            }
+            .foregroundStyle(color)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                if isPlaying { Capsule().fill(Theme.accent).frame(height: 2).padding(.trailing, 6) }
+            }
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: isPlaying)
+        }
+        .buttonStyle(.plain)
+        .help("\(ev.symbol ?? "?")（\(info?.roleDisplay ?? "")）：\(info?.reason ?? "")" + (pushed ? "\n提前一个八分音符按下（按它进入的拍子显示）" : ""))
+        .onDrag { provider(chordPayload(ev)) }   // into 灵感进行
     }
 
     /// The drag as of this gesture value. Movement past 3 pt starts it: from an edge it resizes,
@@ -444,4 +485,10 @@ struct BarProgressionView: View {
         model.beginChordDrag(p)
         return NSItemProvider(object: p.encoded as NSString)
     }
+}
+
+/// A bar line on the chord sheet.
+private struct BarLine: View {
+    var width: CGFloat = 1
+    var body: some View { Rectangle().fill(Theme.textPrimary.opacity(0.2)).frame(width: width) }
 }
