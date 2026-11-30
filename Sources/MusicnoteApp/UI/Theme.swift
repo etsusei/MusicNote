@@ -123,6 +123,65 @@ struct LabeledMenuLabel: View {
     }
 }
 
+/// A number field as a small box on the page: plain text field, hairline, mono digits. A
+/// changed value sits one surface step up until it is saved.
+struct FieldBox: ViewModifier {
+    var width: CGFloat
+    var changed = false
+    func body(content: Content) -> some View {
+        content.textFieldStyle(.plain).font(.mono13)
+            .padding(.horizontal, 8).frame(width: width, height: 28)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(changed ? Theme.surfaceRaised : Theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.borderSubtle))
+    }
+}
+
+extension View {
+    func fieldBox(width: CGFloat, changed: Bool = false) -> some View { modifier(FieldBox(width: width, changed: changed)) }
+}
+
+/// A pop-up value drawn like a FieldBox, with a chevron: "4 ⌄", "F♯ ⌄".
+struct FieldMenuLabel: View {
+    var text: String
+    var changed = false
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(text).font(.control13).foregroundStyle(Theme.textPrimary)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+        }
+        .padding(.horizontal, 8).frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(changed ? Theme.surfaceRaised : Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.borderSubtle))
+        .contentShape(Rectangle())
+    }
+}
+
+/// Two or three choices as small keys on a soft track (♯ | ♭, 大调 | 小调).
+struct MiniSegments<T: Hashable>: View {
+    var options: [(T, String)]
+    @Binding var selection: T
+    /// Fixed key width for one-glyph keys; nil sizes each key to its text.
+    var keyWidth: CGFloat? = nil
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let (value, title) = options[i]
+                let on = selection == value
+                Button { selection = value } label: {
+                    Text(title).font(keyWidth == nil ? .control13 : .system(size: 15))
+                        .foregroundStyle(on ? Theme.textPrimary : Theme.textSecondary)
+                        .padding(.horizontal, keyWidth == nil ? 12 : 0).frame(width: keyWidth, height: 24)
+                        .background { if on { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.selectionFill) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface))
+    }
+}
+
 /// A keyboard key as drawn in help: a small cap with the key's name.
 struct Keycap: View {
     var key: String

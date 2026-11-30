@@ -539,73 +539,276 @@ struct NotesEditor: View {
 
 // MARK: - Timing after confirmation
 
+/// 速度网格: BPM, first beat, meter and key, with the bar lines drawn over the clip's notes as
+/// they are typed, so a wrong tempo shows before it is saved. Bar 1 itself is picked on the roll
+/// (the same sheet as 笔记页「重新选择第 1 小节」). Saving confirms the meter too.
 struct TimingEditor: View {
     @Environment(AppModel.self) private var model
     var item: AnalysisItem
     @ViewState private var bpmText = ""
-    @ViewState private var originMs = 0.0
+    @ViewState private var originText = ""
     @ViewState private var numerator = 4
     @ViewState private var denominator = 4
-    @ViewState private var anchorText = ""
     @ViewState private var tonic = 0
     @ViewState private var flats = false
     @ViewState private var mode: Mode = .major
+    @ViewState private var pickingBarOne = false
+
+    private var saved: TimingConfirmation? { item.timing }
+    private var bpm: Double? { Tempo.parseUserBpm(bpmText).flatMap { $0 >= 20 && $0 <= 400 ? $0 : nil } }
+    private var originUs: Int64? {
+        Double(originText.trimmingCharacters(in: .whitespaces)).flatMap { $0 >= 0 ? Int64(($0 * 1000).rounded()) : nil }
+    }
+    private var key: KeySignature { KeySignature(tonic: tonic, tonicName: Pitch.name(pc: tonic, flats: flats), mode: mode) }
+
+    /// The timing as typed; nil while a number doesn't parse.
+    private var draft: TimingConfirmation? {
+        guard var t = saved, let bpm, let originUs else { return nil }
+        t.bpm = bpm; t.beatOriginUs = originUs; t.meter = Meter(numerator, denominator); t.key = key
+        return t
+    }
+
+    private var issue: String? {
+        if bpm == nil { return "BPM 要填 20 到 400 之间的数" }
+        if originUs == nil { return "第一拍要填毫秒数" }
+        return nil
+    }
+
+    /// What differs from the saved timing, as "BPM 140 → 70".
+    private var changes: [String] {
+        guard let s = saved, let d = draft else { return [] }
+        var out: [String] = []
+        if abs(d.bpm - s.bpm) > 0.001 { out.append("BPM \(ClipCard.bpm(s.bpm)) → \(ClipCard.bpm(d.bpm))") }
+        if d.beatOriginUs != s.beatOriginUs { out.append("第一拍 \(Self.ms(s.beatOriginUs)) → \(Self.ms(d.beatOriginUs)) ms") }
+        if d.meter != s.meter { out.append("拍号 \(s.meter.display) → \(d.meter.display)") }
+        if d.key.tonic != s.key.tonic || d.key.mode != s.key.mode || d.key.tonicName != s.key.tonicName {
+            out.append("调性 \(s.key.display.withSharps) → \(d.key.display.withSharps)")
+        }
+        return out
+    }
+
+    private var dirty: Bool { issue != nil || !changes.isEmpty }
+    private var canSave: Bool { issue == nil && (!changes.isEmpty || saved?.meterConfirmed == false) }
+
+    /// Bar 1 as saved; before one is set, where the harmony put it, else the first beat.
+    private var anchorUs: Int64? { saved?.barAnchorUs ?? model.latestHarmony(item.id)?.barAnchorUs }
+
+    private var previewGrid: BeatGrid? {
+        guard let d = draft ?? saved else { return nil }
+        var g = d.grid
+        if g.barAnchorUs == nil { g.barAnchorUs = anchorUs ?? g.beatOriginUs }
+        return g.anchoredOnBeat
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                SectionHeader(title: "速度网格与调性",
-                              subtitle: "修改 BPM、拍点、拍号只改变网格、时值和级数上下文，不改变音频或 MIDI 的真实时间。")
-                Card {
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                        GridRow { Text("BPM（四分音符）"); TextField("", text: $bpmText).frame(width: 90).textFieldStyle(.roundedBorder) }
-                        GridRow { Text("节拍起点（ms）"); TextField("", value: $originMs, format: .number).frame(width: 90).textFieldStyle(.roundedBorder) }
-                        GridRow {
-                            Text("拍号")
-                            HStack {
-                                Stepper("\(numerator)", value: $numerator, in: 1...15)
-                                Text("/")
-                                Picker("", selection: $denominator) { ForEach([2, 4, 8, 16], id: \.self) { Text("\($0)").tag($0) } }.frame(width: 64)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text("网格预览").font(.sectionHeading)
+                        Text("按下面的设置把小节线画在音符上，改了马上跟着动；只改网格和级数，不动音频和 MIDI")
+                            .font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
+                    }
+                    if let g = previewGrid {
+                        GridPreview(notes: model.confirmedMidi(item)?.notes ?? [], grid: g, durationUs: item.durationUs)
+                            .frame(height: 196)
+                    }
+                }
+                HStack(alignment: .top, spacing: 32) {
+                    group("速度") {
+                        row("BPM", help: "每分钟多少个四分音符") {
+                            TextField("", text: $bpmText).fieldBox(width: 88, changed: saved.map { bpm != nil && abs(bpm! - $0.bpm) > 0.001 } ?? false)
+                        }
+                        row("第一拍", help: "网格的第一拍落在片段里的哪个时间") {
+                            TextField("", text: $originText).fieldBox(width: 88, changed: saved.map { originUs != nil && originUs != $0.beatOriginUs } ?? false)
+                            Text("ms").font(.caption12).foregroundStyle(Theme.textMuted)
+                        }
+                    }
+                    group("小节") {
+                        row("拍号") {
+                            Menu {
+                                Picker("", selection: $numerator) { ForEach(1...15, id: \.self) { Text("\($0)").tag($0) } }.pickerStyle(.inline).labelsHidden()
+                            } label: { FieldMenuLabel(text: "\(numerator)", changed: numerator != saved?.meter.numerator) }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            Text("/").font(.control13).foregroundStyle(Theme.textMuted)
+                            Menu {
+                                Picker("", selection: $denominator) { ForEach([2, 4, 8, 16], id: \.self) { Text("\($0)").tag($0) } }.pickerStyle(.inline).labelsHidden()
+                            } label: { FieldMenuLabel(text: "\(denominator)", changed: denominator != saved?.meter.denominator) }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            if saved?.meterConfirmed == false {
+                                Text("未确认，保存即确认").font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
                             }
                         }
-                        GridRow { Text("小节起点（ms，可空）"); TextField("", text: $anchorText).frame(width: 90).textFieldStyle(.roundedBorder) }
-                        GridRow {
-                            Text("调性")
-                            HStack {
-                                Picker("", selection: $tonic) { ForEach(0..<12, id: \.self) { Text(Pitch.name(pc: $0, flats: flats)).tag($0) } }.frame(width: 90)
-                                Toggle("降号", isOn: $flats).toggleStyle(.checkbox)
-                                Picker("", selection: $mode) { Text("大调").tag(Mode.major); Text("小调").tag(Mode.minor) }.pickerStyle(.segmented).frame(width: 120)
+                        row("第 1 小节") {
+                            if let a = anchorUs {
+                                Text(Self.ms(a)).font(.mono13)
+                                Text("ms").font(.caption12).foregroundStyle(Theme.textMuted)
+                            } else {
+                                Text("还没定").font(.control13).foregroundStyle(Theme.textMuted)
                             }
+                            Button("在卷帘上重选…") { pickingBarOne = true }
+                                .buttonStyle(SecondaryButtonStyle(compact: true)).padding(.leading, 4)
+                                .disabled(model.confirmedMidi(item) == nil)
+                                .help("对着 MIDI 点出第 1 小节从哪个音开始，可以带节拍器播放核对")
+                        }
+                    }
+                    group("调性") {
+                        row("主音") {
+                            Menu {
+                                Picker("", selection: $tonic) { ForEach(0..<12, id: \.self) { Text(Pitch.name(pc: $0, flats: flats).withSharps).tag($0) } }
+                                    .pickerStyle(.inline).labelsHidden()
+                            } label: { FieldMenuLabel(text: Pitch.name(pc: tonic, flats: flats).withSharps, changed: tonic != saved?.key.tonic) }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            MiniSegments(options: [(false, "♯"), (true, "♭")], selection: $flats, keyWidth: 28)
+                                .help("主音和和弦名用升号还是降号写")
+                        }
+                        row("大小调") {
+                            MiniSegments(options: [(Mode.major, "大调"), (Mode.minor, "小调")], selection: $mode)
                         }
                     }
                 }
-                HStack {
-                    Button("保存") { save() }.buttonStyle(PrimaryButtonStyle()).disabled(Tempo.parseUserBpm(bpmText) == nil)
-                    Text("保存后，和弦分组标为待核对、级数需重算；可在笔记页重新分析。").font(.caption12).foregroundStyle(Theme.textSecondary)
-                }
+                .padding(.top, 32)
+                footer.padding(.top, 24)
             }
-            .padding(.horizontal, 28).padding(.vertical, 24)
+            .padding(.horizontal, 32).padding(.vertical, 24)
         }
         .onAppear(perform: load)
+        .onChange(of: item.timing) { _, _ in if !dirty { load() } }
+        .sheet(isPresented: $pickingBarOne) {
+            BarOneView(item: item, confirmTitle: "就从这里开始",
+                       onConfirm: { us in model.changeBarOne(item.id, atUs: us); pickingBarOne = false },
+                       onKeep: { pickingBarOne = false })
+                .padding(20).frame(width: 760).environment(model)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if let issue {
+                Text(issue).font(.control13).foregroundStyle(Theme.warning)
+            } else if !changes.isEmpty {
+                Text(changes.joined(separator: "；")).font(.control13).foregroundStyle(Theme.textPrimary).lineLimit(1)
+            }
+            Text(changes.isEmpty && saved?.meterConfirmed == false ? "拍号还没确认，预览对得上就直接保存" : "保存后和弦分组要重新核对，可以在笔记页重新分析")
+                .font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
+            Spacer(minLength: 16)
+            if dirty {
+                Button("还原") { load() }.buttonStyle(.plain).font(.control13).foregroundStyle(Theme.textSecondary)
+            }
+            Button("保存") { save() }.buttonStyle(PrimaryButtonStyle()).disabled(!canSave)
+        }
+        .frame(height: 56)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.borderSubtle).frame(height: 1) }
+    }
+
+    private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.caption12).foregroundStyle(Theme.textMuted).padding(.bottom, 4)
+            content()
+        }
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.borderSubtle).frame(height: 1) }
+    }
+
+    private func row<C: View>(_ label: String, help: String? = nil, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.control13).foregroundStyle(Theme.textSecondary).frame(width: 72, alignment: .leading)
+                .help(help ?? "")
+            content()
+        }
+        .frame(height: 36)
+    }
+
+    /// Milliseconds without trailing zeros: 745.715, 500.
+    static func ms(_ us: Int64) -> String {
+        var s = String(format: "%.3f", Double(us) / 1000)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
     }
 
     private func load() {
         guard let t = item.timing else { return }
-        bpmText = String(format: "%.1f", t.bpm); originMs = Double(t.beatOriginUs) / 1000
+        bpmText = String(format: "%.1f", t.bpm); originText = Self.ms(t.beatOriginUs)
         numerator = t.meter.numerator; denominator = t.meter.denominator
-        anchorText = t.barAnchorUs.map { String(Double($0) / 1000) } ?? ""
-        tonic = t.key.tonic; mode = t.key.mode; flats = t.key.tonicName.contains("♭")
+        tonic = t.key.tonic; mode = t.key.mode; flats = t.key.tonicName.contains("♭") || t.key.tonicName.contains("b")
+        // MUSICNOTE_BPM: snapshot the page with an unsaved tempo.
+        if let b = ProcessInfo.processInfo.environment["MUSICNOTE_BPM"] { bpmText = b }
     }
 
     private func save() {
-        guard var t = item.timing, let b = Tempo.parseUserBpm(bpmText) else { return }
-        t.bpm = b
-        t.beatOriginUs = Int64(originMs * 1000)
-        t.meter = Meter(numerator, denominator)
-        t.barAnchorUs = Double(anchorText).map { Int64($0 * 1000) }
-        t.key = KeySignature(tonic: tonic, tonicName: Pitch.name(pc: tonic, flats: flats), mode: mode)
+        guard var t = draft else { return }
+        t.meterConfirmed = true
         t.confirmedAt = Date()
         model.updateTiming(item.id, timing: t)
+    }
+}
+
+/// The clip's notes with the bar and beat lines of a grid over them, read-only: bar 1 a little
+/// stronger, the pickup before it shaded. Drawn across the whole clip.
+struct GridPreview: View {
+    var notes: [MidiNote]
+    var grid: BeatGrid
+    var durationUs: Int64
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let total = Double(max(1, durationUs))
+            let x = { (us: Int64) -> CGFloat in w * CGFloat(Double(us) / total) }
+            let anchor = grid.barAnchorUs ?? grid.beatOriginUs
+            let pitched = notes.filter { $0.instrument != "drums" && $0.instrument != "voice" }
+            let lo = (pitched.map(\.pitch).min() ?? 48) - 1, hi = (pitched.map(\.pitch).max() ?? 72) + 1
+            let rollTop: CGFloat = 32
+            let row = (h - rollTop - 8) / CGFloat(max(1, hi - lo + 1))
+
+            if x(anchor) > 0 {
+                ctx.fill(Path(CGRect(x: 0, y: 0, width: x(anchor), height: h)), with: .color(Theme.textPrimary.opacity(0.04)))
+                if x(anchor) > 32 {
+                    ctx.draw(Text("弱起").font(.system(size: 10)).foregroundColor(Theme.textMuted), at: CGPoint(x: 6, y: 6), anchor: .topLeading)
+                }
+            }
+            ctx.fill(Path(CGRect(x: 0, y: 24, width: w, height: 1)), with: .color(Theme.textPrimary.opacity(0.08)))
+
+            // Bars and beats counted from bar 1; a beat is the meter's note value (an eighth in 6/8).
+            let barUs = grid.beatUs * grid.meter.quarterBeatsPerBar
+            let unitUs = grid.beatUs * 4 / Double(max(1, grid.meter.denominator))
+            let barPx = Double(w) * barUs / total
+            if barUs > 0 {
+                var b = Int(floor(Double(-anchor) / barUs))
+                while true {
+                    let start = Double(anchor) + Double(b) * barUs
+                    if start > total { break }
+                    if Double(w) * unitUs / total >= 6 {
+                        for j in 1..<max(1, grid.meter.numerator) {
+                            let t = start + Double(j) * unitUs
+                            if t > 0, t < total {
+                                ctx.fill(Path(CGRect(x: x(Int64(t)), y: 25, width: 1, height: h - 25)), with: .color(Theme.textPrimary.opacity(0.05)))
+                            }
+                        }
+                    }
+                    if start >= 0 {
+                        ctx.fill(Path(CGRect(x: x(Int64(start)), y: 0, width: 1, height: h)),
+                                 with: .color(Theme.textPrimary.opacity(b == 0 ? 0.45 : 0.2)))
+                        if b >= 0, barPx >= 22 || b % 4 == 0 {
+                            ctx.draw(Text("\(b + 1)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundColor(Theme.textSecondary),
+                                     at: CGPoint(x: x(Int64(start)) + 4, y: 5), anchor: .topLeading)
+                        }
+                    }
+                    b += 1
+                }
+            }
+
+            for n in pitched {
+                let r = CGRect(x: x(n.startUs) + 0.5, y: rollTop + CGFloat(hi - n.pitch) * row + 0.5,
+                               width: max(2, x(n.endUs) - x(n.startUs) - 1), height: max(2, row - 1))
+                ctx.fill(Path(roundedRect: r, cornerRadius: 1.5), with: .color(Theme.noteFill))
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityLabel("网格预览：音符和按当前设置画的小节线")
     }
 }
 
