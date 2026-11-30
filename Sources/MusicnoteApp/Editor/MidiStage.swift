@@ -23,6 +23,7 @@ struct MidiStage: View {
     @ViewState private var loaded = false
     @ViewState private var chords: [ChordSpan] = []
     @ViewState private var previewTask: Task<Void, Never>?
+    @ViewState private var showShortcuts = false
 
     var body: some View {
         @Bindable var editor = editor
@@ -64,48 +65,84 @@ struct MidiStage: View {
 
     private var toolbar: some View {
         @Bindable var editor = editor
-        return HStack(spacing: 10) {
-            Button { togglePlay() } label: { Image(systemName: transport.isPlaying ? "pause.fill" : "play.fill") }
-                .buttonStyle(SecondaryButtonStyle(compact: true)).help("播放 / 暂停（空格）")
-            Text(formatTime(us: transport.positionUs)).font(.mono13).frame(width: 84, alignment: .leading)
-            Toggle("循环", isOn: $loopOn).toggleStyle(.checkbox).help("在时间标尺上拖动设置循环范围")
-            Divider().frame(height: 18)
+        let snaps = [(0, "关"), (1, "1/4"), (2, "1/8"), (4, "1/16"), (8, "1/32")]
+        return HStack(spacing: 16) {
+            HStack(spacing: 10) {
+                Button { togglePlay() } label: { Image(systemName: transport.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 10)) }
+                    .buttonStyle(SecondaryButtonStyle(compact: true)).help("播放 / 暂停（空格）")
+                Text(formatTime(us: transport.positionUs)).font(.mono13).frame(width: 76, alignment: .leading)
+            }
+            Button { loopOn.toggle() } label: {
+                Label("循环", systemImage: "repeat").font(.caption12)
+                    .foregroundStyle(loopOn ? Theme.textPrimary : Theme.textSecondary)
+                    .padding(.horizontal, 8).frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(loopOn ? Theme.selectionFill : .clear))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("在时间标尺上拖动设置循环范围")
+            ToolbarRule()
             mixButtons("音频", mute: $audioMute, solo: $audioSolo)
             mixButtons("MIDI", mute: $midiMute, solo: $midiSolo)
-            Divider().frame(height: 18)
-            Picker("吸附", selection: $editor.snapDivision) {
-                Text("关").tag(0); Text("1/4").tag(1); Text("1/8").tag(2); Text("1/16").tag(4); Text("1/32").tag(8)
-            }.frame(width: 120)
-            InstrumentPicker()
+            ToolbarRule()
+            Menu {
+                Picker("", selection: $editor.snapDivision) { ForEach(snaps, id: \.0) { Text($0.1).tag($0.0) } }
+                    .pickerStyle(.inline).labelsHidden()
+            } label: { LabeledMenuLabel(title: "吸附", value: snaps.first { $0.0 == editor.snapDivision }?.1 ?? "关") }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            instrumentMenu
             Spacer()
-            Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!editor.canUndo).help("撤销 ⌘Z")
-            Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!editor.canRedo).help("重做 ⇧⌘Z")
-            Button { fitToken += 1 } label: { Image(systemName: "arrow.left.and.right.square") }.help("缩放到全片段")
+            HStack(spacing: 4) {
+                Button { editor.undo() } label: { SidebarToolIcon(name: "arrow.uturn.backward") }
+                    .buttonStyle(.plain).disabled(!editor.canUndo).opacity(editor.canUndo ? 1 : 0.4).help("撤销 ⌘Z")
+                Button { editor.redo() } label: { SidebarToolIcon(name: "arrow.uturn.forward") }
+                    .buttonStyle(.plain).disabled(!editor.canRedo).opacity(editor.canRedo ? 1 : 0.4).help("重做 ⇧⌘Z")
+                Button { fitToken += 1 } label: { SidebarToolIcon(name: "arrow.left.and.right.square") }
+                    .buttonStyle(.plain).help("缩放到全片段")
+            }
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, 16).frame(height: 44)
+    }
+
+    /// The playback sound, as a quiet menu like 吸附 (the settings page keeps its own picker).
+    private var instrumentMenu: some View {
+        @Bindable var model = model
+        return Menu {
+            Picker("", selection: Binding(get: { model.settings.instrument }, set: { model.settings.instrument = $0; model.saveSettings() })) {
+                ForEach(Instrument.allCases, id: \.self) { Text($0.display).tag($0) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: { LabeledMenuLabel(title: "音色", value: model.settings.instrument.display) }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
     }
 
     private func mixButtons(_ title: String, mute: Binding<Bool>, solo: Binding<Bool>) -> some View {
-        HStack(spacing: 2) {
-            Text(title).font(.caption12)
-            Toggle("M", isOn: mute).toggleStyle(.button).controlSize(.small).help("\(title) 静音")
-            Toggle("S", isOn: solo).toggleStyle(.button).controlSize(.small).help("\(title) 独奏")
+        HStack(spacing: 4) {
+            Text(title).font(.caption12).foregroundStyle(Theme.textSecondary).padding(.trailing, 2)
+            MixKey(title: "M", on: mute).help("\(title) 静音")
+            MixKey(title: "S", on: solo).help("\(title) 独奏")
         }
     }
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Text("\(editor.notes.count) 个音符 · 拖空白框选 · 双击空白新增 · Delete 删除 · ↑↓ 半音（⇧ 八度）· ←→ 移动（⌥ 微调）· ⌥滚轮缩放 · 和弦条：点选音符、拖分界、右键改名/合并/拆分")
-                .font(.caption12).foregroundStyle(Theme.textSecondary)
-            Text("MuScriptor 不输出力度，转录音符统一为 100。").font(.caption12).foregroundStyle(Theme.textSecondary)
+            Text("\(editor.notes.count) 个音符").font(.caption12).monospacedDigit().foregroundStyle(Theme.textSecondary)
+            Text("MuScriptor 不输出力度，转录音符统一为 100").font(.caption12).foregroundStyle(Theme.textMuted)
+            Button { showShortcuts.toggle() } label: {
+                Label("快捷键", systemImage: "keyboard").font(.caption12).foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surfaceRaised))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showShortcuts, arrowEdge: .top) { MidiShortcuts() }
             Spacer()
             if let sep = item.separation, !sep.candidatesDeleted {
-                Menu("改选分轨") {
+                Menu {
                     ForEach(sep.stems.map(\.kind).filter { $0 != item.selectedStem }, id: \.self) { k in
                         Button(k.displayName) { confirmSwitch = k }
                     }
-                }.frame(width: 100)
+                } label: { QuietMenuLabel(text: "改选分轨") }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             }
             Button("完成校对") {
                 flushSave()
@@ -116,7 +153,8 @@ struct MidiStage: View {
             .disabled(!hasDraft)
             .help(item.isHarmonic ? "发布确认版 MIDI，然后分组和弦并识别级数" : "发布确认版 MIDI（此分轨不做和声分析）")
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        // Room on the right for the floating 灵感进行 button, so it never covers 完成校对.
+        .padding(.leading, 16).padding(.trailing, 76).frame(height: 52)
     }
 
     private var hasDraft: Bool {
@@ -239,7 +277,7 @@ struct NoteInspector: View {
     var grid: BeatGrid?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("所选音符").font(.system(size: 13, weight: .semibold))
+            Text("所选音符").font(.system(size: 13, weight: .medium))
             row("音高", "\(Pitch.noteName(note.pitch)) (\(note.pitch))")
             row("起点", formatTime(us: note.startUs))
             row("时长", String(format: "%.3f s", note.durationUs.seconds))
@@ -249,14 +287,63 @@ struct NoteInspector: View {
             }
             row("力度", note.velocitySource == .default ? "\(note.velocity)（默认）" : "\(note.velocity)")
             row("来源", note.instrument.isEmpty ? "—" : note.instrument)
-            if note.edited { Text("已人工修改").font(.caption12).foregroundStyle(Theme.accent) }
+            if note.edited { Text("已人工修改").font(.caption12).foregroundStyle(Theme.textSecondary) }
             Spacer()
         }
-        .padding(12)
+        .padding(16)
         .background(Theme.surface)
     }
     private func row(_ k: String, _ v: String) -> some View {
-        HStack { Text(k).font(.caption12).foregroundStyle(Theme.textSecondary); Spacer(); Text(v).font(.mono13) }
+        HStack { Text(k).font(.caption12).foregroundStyle(Theme.textMuted); Spacer(); Text(v.withSharps).font(.mono13) }
+    }
+}
+
+/// A mute or solo key: a small square, filled when on.
+private struct MixKey: View {
+    var title: String
+    @Binding var on: Bool
+    var body: some View {
+        Button { on.toggle() } label: {
+            Text(title).font(.system(size: 11, weight: .medium))
+                .foregroundStyle(on ? Theme.background : Theme.textSecondary)
+                .frame(width: 22, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? Theme.textSecondary : Theme.surfaceRaised))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A short vertical rule between toolbar groups.
+private struct ToolbarRule: View {
+    var body: some View { Rectangle().fill(Theme.borderSubtle).frame(width: 1, height: 16) }
+}
+
+/// The editor's keys and gestures, as keycaps; opened from 快捷键 under the roll.
+private struct MidiShortcuts: View {
+    private let groups: [(String, [(String, [String])])] = [
+        ("音符", [("框选", ["拖空白"]), ("新增音符", ["双击空白"]), ("删除", ["Delete"]),
+                 ("移动半音 / 八度", ["↑↓", "⇧"]), ("左右移动 / 微调", ["←→", "⌥"]), ("缩放", ["⌥", "滚轮"]),
+                 ("播放 / 暂停", ["空格"]), ("撤销 / 重做", ["⌘Z", "⇧⌘Z"])]),
+        ("和弦条", [("选中这个和弦的音符", ["点击"]), ("改边界", ["拖分界"]), ("改名、合并、拆分", ["右键"])])
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("快捷键").font(.system(size: 13, weight: .medium))
+            ForEach(groups, id: \.0) { g in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(g.0).font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                    ForEach(g.1, id: \.0) { row in
+                        HStack(spacing: 6) {
+                            Text(row.0).font(.caption12).foregroundStyle(Theme.textSecondary)
+                            Spacer(minLength: 16)
+                            ForEach(row.1, id: \.self) { Keycap(key: $0) }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16).frame(width: 300)
     }
 }
 

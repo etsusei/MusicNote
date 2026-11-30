@@ -74,6 +74,11 @@ enum Theme {
     static let keyWhite = dyn((0xFFFFFF, 0xE9E3D6), (0xFFFFFF, 0xE4E7EA))
     static let keyBlack = dyn((0x26231F, 0x1B1A18), (0x232427, 0x17181A))
     static let keyLine = dyn((0xD9D3C8, 0xA39C8D), (0xD9DCE1, 0x9AA0A8))
+    // Piano roll (MIDI 校对): the rows behind the notes and the key column beside them, dim in
+    // the dark theme so the notes are the brightest thing there.
+    static let rollRowBlack = dyn((0xF4F0E9, 0x1A1918), (0xF1F3F6, 0x18191C))
+    static let rollKeyWhite = dyn((0xFFFFFF, 0x3A3733), (0xFFFFFF, 0x383B40))
+    static let rollKeyBlack = dyn((0x3A342C, 0x141312), (0x2E3238, 0x121315))
     // Status
     static let success = dyn((0x2E7D5B, 0x8DBF8B), (0x2E7D5B, 0x7FC79A))
     static let warning = dyn((0xB4540E, 0xE58A4E), (0xB4690E, 0xF0A45B))
@@ -101,6 +106,31 @@ struct QuietMenuLabel: View {
         }
         .font(.caption12).foregroundStyle(Theme.textSecondary)
         .frame(height: 26).contentShape(Rectangle())
+    }
+}
+
+/// A menu that reads "名称 值 ⌄": the name muted, the value a step brighter.
+struct LabeledMenuLabel: View {
+    var title: String
+    var value: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).foregroundStyle(Theme.textMuted)
+            Text(value).foregroundStyle(Theme.textSecondary)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+        }
+        .font(.caption12).frame(height: 26).contentShape(Rectangle())
+    }
+}
+
+/// A keyboard key as drawn in help: a small cap with the key's name.
+struct Keycap: View {
+    var key: String
+    var body: some View {
+        Text(key).font(.system(size: 11)).foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.surface)
+                .shadow(color: .black.opacity(0.35), radius: 0, y: 1))
     }
 }
 

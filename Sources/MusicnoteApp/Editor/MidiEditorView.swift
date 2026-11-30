@@ -106,17 +106,15 @@ final class MidiEditorNSView: NSView {
         for p in max(0, lowPitch)...min(127, topPitch) {
             let ry = y(pitch: p)
             let black = [1, 3, 6, 8, 10].contains(p % 12)
-            (black ? Theme.ns(Theme.borderSubtle).withAlphaComponent(0.35) : Theme.ns(Theme.surface)).setFill()
+            Theme.ns(black ? Theme.rollRowBlack : Theme.surface).setFill()
             CGRect(x: keyWidth, y: ry, width: content.width, height: rowHeight).fill()
             if p % 12 == 0 {
-                Theme.ns(Theme.borderSubtle).setFill()
+                Theme.ns(Theme.textPrimary).withAlphaComponent(0.07).setFill()
                 CGRect(x: keyWidth, y: ry + rowHeight - 0.5, width: content.width, height: 0.5).fill()
             }
         }
         // Lanes
-        Theme.ns(Theme.surfaceRaised).setFill(); CGRect(x: keyWidth, y: 0, width: content.width, height: rulerHeight).fill()
-        Theme.ns(Theme.surface).setFill(); CGRect(x: keyWidth, y: waveTop, width: content.width, height: waveHeight).fill()
-        Theme.ns(Theme.background).setFill(); CGRect(x: keyWidth, y: chordTop, width: content.width, height: chordHeight).fill()
+        Theme.ns(Theme.background).setFill(); CGRect(x: keyWidth, y: 0, width: content.width, height: rollTop).fill()
 
         if let loop = c.loop {
             Theme.ns(Theme.selectionFill).setFill()
@@ -148,9 +146,10 @@ final class MidiEditorNSView: NSView {
     private func drawGrid(_ c: MidiEditorController, content: CGRect) {
         let b = bounds
         let small: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
-                                                    .foregroundColor: Theme.ns(Theme.textSecondary)]
-        let barFont: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                                                      .foregroundColor: Theme.ns(Theme.textPrimary)]
+                                                    .foregroundColor: Theme.ns(Theme.textMuted)]
+        let barFont: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                                                      .foregroundColor: Theme.ns(Theme.textSecondary)]
+        var barXs: [CGFloat] = []
         guard let g = c.grid else { return }
         let startUs = us(x: keyWidth), endUs = us(x: b.maxX)
         let perBar = g.meter.quarterBeatsPerBar
@@ -163,30 +162,34 @@ final class MidiEditorNSView: NSView {
             let barPos = (q - g.barAnchorQ) / perBar
             let isBar = abs(barPos - barPos.rounded()) < 1e-6
             if isBar {
-                Theme.ns(Theme.textPrimary).withAlphaComponent(0.45).setFill()
-                CGRect(x: gx, y: 0, width: 1.2, height: b.height).fill()
-                NSString(string: "\(Int(barPos.rounded()) + 1)").draw(at: CGPoint(x: gx + 3, y: 1), withAttributes: barFont)
+                Theme.ns(Theme.textPrimary).withAlphaComponent(0.2).setFill()
+                CGRect(x: gx, y: 0, width: 1, height: b.height).fill()
+                NSString(string: "\(Int(barPos.rounded()) + 1)").draw(at: CGPoint(x: gx + 4, y: 4), withAttributes: barFont)
+                barXs.append(gx)
             } else {
-                Theme.ns(Theme.controlBorder).withAlphaComponent(0.22).setFill()
+                Theme.ns(Theme.textPrimary).withAlphaComponent(0.06).setFill()
                 CGRect(x: gx, y: rulerHeight * 0.55, width: 0.6, height: b.height).fill()
             }
             if showEighths || c.snapDivision > 1 {
                 let div = max(2, c.snapDivision)
                 for k in 1..<div {
                     let sx = x(us: g.us(atQ: q + Double(k) / Double(div)))
-                    Theme.ns(Theme.controlBorder).withAlphaComponent(0.08).setFill()
+                    Theme.ns(Theme.textPrimary).withAlphaComponent(0.03).setFill()
                     CGRect(x: sx, y: rollTop, width: 0.5, height: b.height - rollTop).fill()
                 }
             }
             q += 1
         }
-        // Seconds, small, along the bottom of the ruler
+        // Seconds, quiet, beside the bar numbers; one that would run into a bar number is left out.
         let step = pxPerSecond > 200 ? 0.5 : (pxPerSecond > 60 ? 1.0 : 5.0)
         var s = floor(Double(timeOffsetUs) / 1_000_000 / step) * step
         while true {
             let rx = x(us: Int64(s * 1_000_000))
             if rx > b.maxX { break }
-            NSString(string: String(format: "%.1fs", s)).draw(at: CGPoint(x: rx + 2, y: rulerHeight - 11), withAttributes: small)
+            if !barXs.contains(where: { rx >= $0 - 30 && rx < $0 + 24 }) {
+                NSString(string: step < 1 ? String(format: "%.1fs", s) : String(format: "%.0fs", s))
+                    .draw(at: CGPoint(x: rx + 3, y: 7), withAttributes: small)
+            }
             s += step
         }
         _ = content
@@ -203,7 +206,7 @@ final class MidiEditorNSView: NSView {
         guard cols > 0, endF > startF else { return }
         let data = peaks.columns(cols, startFrame: startF, endFrame: endF)
         let mid = waveTop + waveHeight / 2
-        Theme.ns(Theme.textSecondary).withAlphaComponent(0.7).setFill()
+        Theme.ns(Theme.textSecondary).withAlphaComponent(0.55).setFill()
         for (i, (lo, hi)) in data.enumerated() {
             let top = mid - CGFloat(min(1, hi)) * waveHeight * 0.46
             let bot = mid - CGFloat(max(-1, lo)) * waveHeight * 0.46
@@ -212,11 +215,11 @@ final class MidiEditorNSView: NSView {
     }
 
     private func drawChords(content: CGRect) {
-        let label: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                                                    .foregroundColor: Theme.ns(Theme.onNote)]
+        let label: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                                                    .foregroundColor: Theme.ns(Theme.chipText)]
         let preview: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
                                                       .foregroundColor: Theme.ns(Theme.textPrimary)]
-        for (i, ch) in chords.enumerated() {
+        for ch in chords {
             var s = ch.startUs, e = ch.endUs
             if case .chordBoundary(let l, let r) = dragMode, let p = boundaryPreviewUs {
                 if ch.id == l { e = p }
@@ -224,11 +227,15 @@ final class MidiEditorNSView: NSView {
             }
             let r = CGRect(x: x(us: s) + 1, y: chordTop + 3, width: max(2, x(us: e) - x(us: s) - 2), height: chordHeight - 6)
             guard r.maxX >= keyWidth, r.minX <= bounds.maxX else { continue }
-            let path = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
+            let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
             if ch.editable {
-                (i % 2 == 0 ? Theme.ns(Theme.noteFill) : Theme.ns(Theme.noteFill).withAlphaComponent(0.8)).setFill()
+                // Neutral blocks, like the chord sheet; the notes are what's being checked here.
+                Theme.ns(Theme.chipFill).setFill()
                 path.fill()
-                if selectedChord == ch.id { Theme.ns(Theme.accent).setStroke(); path.lineWidth = 2; path.stroke() }
+                if selectedChord == ch.id {
+                    let ring = NSBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), xRadius: 4.5, yRadius: 4.5)
+                    Theme.ns(Theme.accent).setStroke(); ring.lineWidth = 1.5; ring.stroke()
+                }
             } else {
                 Theme.ns(Theme.selectionFill).setFill(); path.fill()
                 Theme.ns(Theme.controlBorder).withAlphaComponent(0.5).setStroke()
@@ -236,12 +243,15 @@ final class MidiEditorNSView: NSView {
             }
             // Label clipped to its block; a smaller font when it doesn't fit.
             var attrs = ch.editable ? label : preview
-            let text = NSString(string: ch.symbol)
-            if text.size(withAttributes: attrs).width + 8 > r.width { attrs[.font] = NSFont.systemFont(ofSize: 10, weight: .semibold) }
+            let text = NSString(string: ch.symbol.withSharps)
+            // Narrow blocks (a half-beat passing chord) get a smaller name and less inset.
+            let roomy = text.size(withAttributes: attrs).width + 12 <= r.width
+            if !roomy { attrs[.font] = NSFont.systemFont(ofSize: 10, weight: .medium) }
+            let inset: CGFloat = roomy ? 6 : 2
             let size = text.size(withAttributes: attrs)
             NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(rect: r.insetBy(dx: 2, dy: 0)).addClip()
-            text.draw(at: CGPoint(x: max(r.minX + 3, keyWidth + 3), y: r.midY - size.height / 2), withAttributes: attrs)
+            NSBezierPath(rect: r.insetBy(dx: 1, dy: 0)).addClip()
+            text.draw(at: CGPoint(x: max(r.minX + inset, keyWidth + inset), y: r.midY - size.height / 2), withAttributes: attrs)
             NSGraphicsContext.restoreGraphicsState()
         }
     }
@@ -269,18 +279,26 @@ final class MidiEditorNSView: NSView {
             let ry = y(pitch: p)
             guard ry + rowHeight > rollTop else { continue }
             let black = [1, 3, 6, 8, 10].contains(p % 12)
-            (black ? NSColor(white: 0.18, alpha: 1) : NSColor(white: 0.97, alpha: 1)).setFill()
-            CGRect(x: 0, y: ry, width: black ? keyWidth * 0.62 : keyWidth, height: rowHeight).fill()
-            NSColor(white: 0.6, alpha: 0.5).setFill()
+            // The white keys run behind the short black ones.
+            Theme.ns(Theme.rollKeyWhite).setFill()
+            CGRect(x: 0, y: ry, width: keyWidth, height: rowHeight).fill()
+            if black {
+                Theme.ns(Theme.rollKeyBlack).setFill()
+                CGRect(x: 0, y: ry, width: keyWidth * 0.62, height: rowHeight).fill()
+            }
+            Theme.ns(Theme.textPrimary).withAlphaComponent(0.1).setFill()
             CGRect(x: 0, y: ry + rowHeight - 0.5, width: keyWidth, height: 0.5).fill()
             if p % 12 == 0 {
-                NSString(string: "C\(p / 12 - 1)").draw(at: CGPoint(x: keyWidth - 22, y: ry), withAttributes: [
-                    .font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.darkGray])
+                let name = NSAttributedString(string: "C\(p / 12 - 1)", attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular), .foregroundColor: Theme.ns(Theme.textMuted)])
+                name.draw(at: CGPoint(x: keyWidth - name.size().width - 4, y: ry + (rowHeight - name.size().height) / 2))
             }
         }
-        Theme.ns(Theme.surfaceRaised).setFill()
+        Theme.ns(Theme.background).setFill()
         CGRect(x: 0, y: 0, width: keyWidth, height: rollTop).fill()
-        let lab: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Theme.ns(Theme.textSecondary)]
+        Theme.ns(Theme.borderSubtle).setFill()
+        CGRect(x: keyWidth - 1, y: 0, width: 1, height: bounds.height).fill()
+        let lab: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Theme.ns(Theme.textMuted)]
         NSString(string: "小节").draw(at: CGPoint(x: 6, y: 5), withAttributes: lab)
         NSString(string: "音频").draw(at: CGPoint(x: 6, y: waveTop + waveHeight / 2 - 7), withAttributes: lab)
         NSString(string: "和弦").draw(at: CGPoint(x: 6, y: chordTop + chordHeight / 2 - 7), withAttributes: lab)
