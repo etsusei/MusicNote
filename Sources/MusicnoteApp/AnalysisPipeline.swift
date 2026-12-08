@@ -160,6 +160,30 @@ extension AppModel {
         })
     }
 
+    /// 纯钢琴，不拆轨: for a recording of the piano alone. The selection is taken as the piano
+    /// track as it is, and transcription starts right away (no stem to choose).
+    func confirmUnseparated(_ itemId: UUID, timing: TimingConfirmation, kind: StemKind = .piano) {
+        guard var item = item(itemId) else { return }
+        item.timing = timing.anchoredOnBeat
+        item.timingRevision += 1
+        item.state = .separating
+        save(item)
+        startJob(.separate, item: item, revision: item.trimRevision, body: { [weak self] job, progress in
+            guard let self else { return }
+            let rec = try await self.pipeline.useClipAsStem(item, kind: kind, jobDir: self.paths.jobDirectory(job.id), progress: progress)
+            guard var cur = self.item(itemId), cur.trimRevision == rec.trimRevision else { return }
+            cur.separation = rec
+            cur.state = .awaitingStem
+            self.save(cur)
+            self.transcribe(itemId, stems: [kind])
+        }, onError: { [weak self] error in
+            guard let self, var cur = self.item(itemId) else { return }
+            cur.state = .awaitingConfirmation
+            self.save(cur)
+            if !(error is CancellationError) { self.report(error) }
+        })
+    }
+
     /// Changing the grid after confirmation keeps audio and note times; derived analysis goes stale.
     func updateTiming(_ itemId: UUID, timing: TimingConfirmation) {
         guard var item = item(itemId) else { return }
@@ -180,7 +204,8 @@ extension AppModel {
         AudioEngine.shared.stopAll()
         discardDraft(itemId)
         for m in store.all(MidiRevision.self, owner: itemId) where m.status == .draft { try? store.delete(MidiRevision.self, id: m.id) }
-        if let sep = item.separation, !sep.candidatesDeleted {
+        if let sep = item.separation, !sep.candidatesDeleted || sep.isUnseparated {
+            // A 纯钢琴 clip has only its one track: nothing was removed, nothing to separate.
             item.state = .awaitingStem
             save(item)
         } else if let t = item.timing {
@@ -189,7 +214,10 @@ extension AppModel {
     }
 
     /// Whether 重选分轨 has to separate again (the other stems were removed).
-    func reselectNeedsSeparation(_ item: AnalysisItem) -> Bool { item.separation?.candidatesDeleted ?? true }
+    func reselectNeedsSeparation(_ item: AnalysisItem) -> Bool {
+        guard let sep = item.separation else { return true }
+        return sep.candidatesDeleted && !sep.isUnseparated
+    }
 
     /// Leaves the stem choice opened by 重选分轨 and goes back to the confirmed result.
     func cancelReselect(_ itemId: UUID) {

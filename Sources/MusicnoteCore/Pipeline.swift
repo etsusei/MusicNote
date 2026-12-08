@@ -254,6 +254,52 @@ public final class Pipeline: @unchecked Sendable {
         return rec
     }
 
+    /// 纯钢琴（不拆轨）: the selection as it is becomes the one stem of `kind`, laid out like a
+    /// separated stem (192 kbps MP3 of exactly the selection, the lead-in apart as FLAC), so
+    /// transcription, the Logic export and practice read it the same way.
+    public func useClipAsStem(_ item: AnalysisItem, kind: StemKind, jobDir: URL, progress: @escaping ProgressHandler) async throws -> SeparationRecord {
+        guard item.hasValidTiming else {
+            throw WorkerError(code: "TEMPO_KEY_UNCONFIRMED", message: "需要先确认速度与调性", retryable: false)
+        }
+        try FileManager.default.createDirectory(at: jobDir, withIntermediateDirectories: true)
+        let leadIn = Self.leadIn(item)
+        let leadFrames = Int64((Double(leadIn) * 44_100 / 1_000_000).rounded())
+        let bodyFrames = Int64((Double(item.durationUs) * 44_100 / 1_000_000).rounded())
+        progress(StageProgress("裁剪选区"))
+        let clip = jobDir.appendingPathComponent("clip.wav")
+        var wider = item
+        wider.trimStartUs -= leadIn
+        try await extractClip(wider, to: clip)
+        try Task.checkCancellation()
+
+        let dest = paths.analysisAssets(item.id).appendingPathComponent("stems-r\(item.trimRevision)", isDirectory: true)
+        paths.removeOwned(dest)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        func ffmpeg(_ args: [String], _ label: String) async throws {
+            let r = try await WorkerProcess(tools.ffmpeg, ["-v", "error", "-nostdin", "-y", "-i", clip.path] + args).run()
+            guard r.status == 0 else { throw WorkerError(code: "ENCODE_FAILED", message: "\(label)失败：\(r.stderr.suffix(200))") }
+        }
+        progress(StageProgress("编码 192 kbps MP3"))
+        let mp3 = dest.appendingPathComponent("\(kind.rawValue).mp3")
+        try await ffmpeg(["-af", "atrim=start_sample=\(leadFrames),asetpts=PTS-STARTPTS", "-map_metadata", "-1", "-ar", "44100", "-ac", "2",
+                          "-c:a", "libmp3lame", "-b:a", "192k", "-write_xing", "1", mp3.path], "编码选区")
+        var asset = StemAsset(kind: kind, relativePath: paths.relative(mp3),
+                              bytes: (try? FileManager.default.attributesOfItem(atPath: mp3.path)[.size] as? Int64) ?? 0,
+                              decodedFrames: bodyFrames, peakDbfs: nil, level: .normal)
+        if leadFrames > 0 {
+            let head = dest.appendingPathComponent("\(kind.rawValue)-leadin.flac")
+            try await ffmpeg(["-af", "atrim=end_sample=\(leadFrames)", "-c:a", "flac", head.path], "切分前导")
+            asset.leadInPath = paths.relative(head)
+        }
+        paths.removeOwned(clip)
+        var rec = SeparationRecord(trimRevision: item.trimRevision, stems: [asset], sharedGainDb: 0,
+                                   encoder: "ffmpeg libmp3lame 192k", logicVersion: nil, frames: bodyFrames,
+                                   createdAt: Date(), candidatesDeleted: false)
+        rec.leadInUs = leadFrames > 0 ? leadIn : nil
+        rec.unseparated = true
+        return rec
+    }
+
     /// Mixes the selected stems (and their lead-ins) into one track when more than one is
     /// selected; a single stem needs nothing. Levels are summed as separated (the stems share
     /// one gain), with a limiter against overs.

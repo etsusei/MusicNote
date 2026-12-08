@@ -69,6 +69,8 @@ struct ConfirmStage: View {
                     }.buttonStyle(SecondaryButtonStyle())
                     Spacer()
                     if bpm == nil { Text("请输入有效的正数 BPM").font(.caption12).foregroundStyle(Theme.error) }
+                    Button("纯钢琴，不拆轨") { confirm(unseparated: true) }.buttonStyle(SecondaryButtonStyle()).disabled(bpm == nil)
+                        .help("录音里只有钢琴时用：保存 BPM、调性和节拍起点后，把选区直接当作钢琴轨转录")
                     Button("确认并拆轨") { confirm() }.buttonStyle(PrimaryButtonStyle()).disabled(bpm == nil)
                         .help("保存 BPM、调性和节拍起点后，只对选区运行 Logic 模型拆轨")
                 }
@@ -339,14 +341,14 @@ struct ConfirmStage: View {
         barAnchorUs = g.us(atQ: g.q(atUs: local).rounded())
     }
 
-    private func confirm() {
+    private func confirm(unseparated: Bool = false) {
         guard let b = bpm else { return }
         AudioEngine.shared.pause()
         let name = Pitch.name(pc: tonic, flats: flats)
         let timing = TimingConfirmation(trimRevision: item.trimRevision, bpm: b, beatOriginUs: originUs,
                                         meter: Meter(numerator, denominator), meterConfirmed: meterConfirmed,
                                         barAnchorUs: barAnchorUs, key: KeySignature(tonic: tonic, tonicName: name, mode: mode))
-        model.confirmAndSeparate(item.id, timing: timing)
+        if unseparated { model.confirmUnseparated(item.id, timing: timing) } else { model.confirmAndSeparate(item.id, timing: timing) }
     }
 }
 

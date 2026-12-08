@@ -162,6 +162,11 @@ public struct SeparationRecord: Codable, Hashable, Sendable {
     public var mixKinds: [StemKind]?
     /// Everything but the selected stems, summed: the backing to practise the selected part over.
     public var backing: StemAsset?
+    /// 纯钢琴（不拆轨）: the selection itself is the one stem, nothing was separated, so there
+    /// are no other stems and no backing to make.
+    public var unseparated: Bool?
+
+    public var isUnseparated: Bool { unseparated == true }
 
     public func stem(_ kind: StemKind) -> StemAsset? { stems.first { $0.kind == kind } }
 

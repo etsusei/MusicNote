@@ -226,7 +226,9 @@ struct PracticeSetupStage: View {
                     .font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
             }
             HStack(spacing: 12) {
-                if model.backingURL(item) != nil {
+                if item.separation?.isUnseparated == true {
+                    Text("纯钢琴录音，没有拆轨，也就没有去掉钢琴的伴奏：练琴时配原曲，或者关掉伴奏").font(.control13).foregroundStyle(Theme.textSecondary)
+                } else if model.backingURL(item) != nil {
                     Label("去掉\(stem)的伴奏已经存好", systemImage: "checkmark").font(.control13).foregroundStyle(Theme.textSecondary)
                 } else if model.jobs[item.id]?.type == .backing {
                     ProgressView().controlSize(.small)

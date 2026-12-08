@@ -103,7 +103,8 @@ enum DebugSnapshot {
 
 /// MUSICNOTE_FLOW_LINK=<pasted text> (with MUSICNOTE_SNAPSHOT_DIR) imports an Instagram or YouTube link through
 /// the real AppModel, adds a second clip, runs detection (no separation or transcription) and writes
-/// flow.txt. MUSICNOTE_FLOW_AUDIO=<file> instead drives every stage on a 20 s selection.
+/// flow.txt. MUSICNOTE_FLOW_AUDIO=<file> instead drives every stage on a 20 s selection
+/// (MUSICNOTE_FLOW_START / MUSICNOTE_FLOW_LENGTH; MUSICNOTE_FLOW_UNSEPARATED=1 skips separation).
 @MainActor
 enum DebugFlow {
     private static func runLink(_ text: String, _ model: AppModel, dir: String) {
@@ -154,6 +155,9 @@ enum DebugFlow {
         if let text = env["MUSICNOTE_FLOW_LINK"], let dir = env["MUSICNOTE_SNAPSHOT_DIR"] { runLink(text, model, dir: dir); return true }
         guard let audio = env["MUSICNOTE_FLOW_AUDIO"], let dir = env["MUSICNOTE_SNAPSHOT_DIR"] else { return false }
         let start = Double(env["MUSICNOTE_FLOW_START"] ?? "75") ?? 75
+        let length = Double(env["MUSICNOTE_FLOW_LENGTH"] ?? "20") ?? 20
+        // MUSICNOTE_FLOW_UNSEPARATED=1: 纯钢琴，不拆轨 instead of separating.
+        let unseparated = env["MUSICNOTE_FLOW_UNSEPARATED"] != nil
         Task { @MainActor in
             var log: [String] = []
             @MainActor func note(_ s: String) { log.append(s); try? log.joined(separator: "\n").write(toFile: dir + "/flow.txt", atomically: true, encoding: .utf8) }
@@ -174,7 +178,7 @@ enum DebugFlow {
             await model.createSong(from: URL(fileURLWithPath: audio))
             guard let song = model.songs.last, let first = model.items(of: song.id).first else { note("FAIL create"); NSApp.terminate(nil); return }
             let id = first.id
-            model.updateSelection(id, start: Int64(start * 1e6), end: Int64((start + 20) * 1e6))
+            model.updateSelection(id, start: Int64(start * 1e6), end: Int64((start + length) * 1e6))
             note("song \(song.title) item \(id)")
             await shot("1-selection")
             model.analyze(id)
@@ -187,11 +191,15 @@ enum DebugFlow {
                                             beatOriginUs: Int64((det.ticksSec.first ?? 0) * 1e6), meter: .fourFour, meterConfirmed: true,
                                             barAnchorUs: Int64((det.ticksSec.first ?? 0) * 1e6),
                                             key: KeySignature(tonic: pc, tonicName: Pitch.name(pc: pc, flats: false), mode: det.rawScale == "minor" ? .minor : .major))
-            model.confirmAndSeparate(id, timing: timing)
-            guard await wait("separation", { model.item(id)?.state == .awaitingStem }) else { NSApp.terminate(nil); return }
-            note("stems \(model.item(id)!.separation!.stems.map { "\($0.kind.rawValue):\($0.level.rawValue)" })")
-            await shot("3-stems")
-            model.transcribe(id, stem: .piano)
+            if unseparated {
+                model.confirmUnseparated(id, timing: timing)
+            } else {
+                model.confirmAndSeparate(id, timing: timing)
+                guard await wait("separation", { model.item(id)?.state == .awaitingStem }) else { NSApp.terminate(nil); return }
+                note("stems \(model.item(id)!.separation!.stems.map { "\($0.kind.rawValue):\($0.level.rawValue)" })")
+                await shot("3-stems")
+                model.transcribe(id, stem: .piano)
+            }
             // One stop: bar 1 is confirmed (kept as is here), then harmony runs.
             guard await wait("transcription", { model.item(id)?.state == .editingMidi }) else { NSApp.terminate(nil); return }
             model.confirmBarOne(id, atUs: nil)

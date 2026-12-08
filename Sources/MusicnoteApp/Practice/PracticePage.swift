@@ -252,7 +252,8 @@ struct PracticeTopBar: View {
         switch kind {
         case .original: "找不到原曲文件"
         case .stem: "这个片段没有保留分轨"
-        case .backing: "还没有合成伴奏：回到片段页的「练琴」标签，点「重新拆轨生成伴奏」"
+        case .backing: session.item.separation?.isUnseparated == true ? "纯钢琴录音没有拆轨，没有去掉钢琴的伴奏"
+            : "还没有合成伴奏：回到片段页的「练琴」标签，点「重新拆轨生成伴奏」"
         case .off: ""
         }
     }
