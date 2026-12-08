@@ -104,7 +104,9 @@ enum DebugSnapshot {
 /// MUSICNOTE_FLOW_LINK=<pasted text> (with MUSICNOTE_SNAPSHOT_DIR) imports an Instagram or YouTube link through
 /// the real AppModel, adds a second clip, runs detection (no separation or transcription) and writes
 /// flow.txt. MUSICNOTE_FLOW_AUDIO=<file> instead drives every stage on a 20 s selection
-/// (MUSICNOTE_FLOW_START / MUSICNOTE_FLOW_LENGTH; MUSICNOTE_FLOW_UNSEPARATED=1 skips separation).
+/// (MUSICNOTE_FLOW_START / MUSICNOTE_FLOW_LENGTH; MUSICNOTE_FLOW_UNSEPARATED=1 skips separation;
+/// MUSICNOTE_FLOW_TITLE, MUSICNOTE_FLOW_BPM, MUSICNOTE_FLOW_BAR1 set the song name and timing;
+/// MUSICNOTE_FLOW_STOP=harmony ends after harmony).
 @MainActor
 enum DebugFlow {
     private static func runLink(_ text: String, _ model: AppModel, dir: String) {
@@ -176,7 +178,12 @@ enum DebugFlow {
             }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             await model.createSong(from: URL(fileURLWithPath: audio))
-            guard let song = model.songs.last, let first = model.items(of: song.id).first else { note("FAIL create"); NSApp.terminate(nil); return }
+            guard var song = model.songs.last, let first = model.items(of: song.id).first else { note("FAIL create"); NSApp.terminate(nil); return }
+            if let title = env["MUSICNOTE_FLOW_TITLE"] {
+                song.title = title
+                try? model.store.save(song)
+                model.reload()
+            }
             let id = first.id
             model.updateSelection(id, start: Int64(start * 1e6), end: Int64((start + length) * 1e6))
             note("song \(song.title) item \(id)")
@@ -187,9 +194,12 @@ enum DebugFlow {
             note("bpm \(det.rawBpm ?? -1) → \(det.roundedBpm ?? -1), key \(det.rawKey ?? "?") \(det.rawScale ?? "?")")
             await shot("2-confirm")
             let pc = Pitch.parsePitchClass(det.rawKey ?? "C") ?? 0
-            let timing = TimingConfirmation(trimRevision: model.item(id)!.trimRevision, bpm: det.roundedBpm ?? 120,
-                                            beatOriginUs: Int64((det.ticksSec.first ?? 0) * 1e6), meter: .fourFour, meterConfirmed: true,
-                                            barAnchorUs: Int64((det.ticksSec.first ?? 0) * 1e6),
+            // MUSICNOTE_FLOW_BPM / MUSICNOTE_FLOW_BAR1 (seconds into the clip) stand in for the user's own confirmation.
+            let firstBeat = env["MUSICNOTE_FLOW_BAR1"].flatMap(Double.init) ?? det.ticksSec.first ?? 0
+            let timing = TimingConfirmation(trimRevision: model.item(id)!.trimRevision,
+                                            bpm: env["MUSICNOTE_FLOW_BPM"].flatMap(Double.init) ?? det.roundedBpm ?? 120,
+                                            beatOriginUs: Int64(firstBeat * 1e6), meter: .fourFour, meterConfirmed: true,
+                                            barAnchorUs: Int64(firstBeat * 1e6),
                                             key: KeySignature(tonic: pc, tonicName: Pitch.name(pc: pc, flats: false), mode: det.rawScale == "minor" ? .minor : .major))
             if unseparated {
                 model.confirmUnseparated(id, timing: timing)
@@ -207,6 +217,13 @@ enum DebugFlow {
             let item = model.item(id)!
             let h = model.latestHarmony(id)
             note("confirmed midi r\(item.confirmedMidiRevision ?? -1), notes \(model.confirmedMidi(item)?.notes.count ?? -1)")
+            // MUSICNOTE_FLOW_STOP=harmony: a real import, nothing past the analysis (no skeleton or chat run here).
+            if env["MUSICNOTE_FLOW_STOP"] == "harmony" {
+                note("item \(id) · harmony \(h?.events.map { $0.symbol ?? "?" }.joined(separator: " ") ?? "none")")
+                await shot("4-harmony")
+                note("DONE")
+                NSApp.terminate(nil); return
+            }
             note("candidates deleted \(item.separation!.candidatesDeleted), stems left \(item.separation!.stems.map(\.kind.rawValue))")
             let assetDir = model.paths.analysisAssets(id)
             let files = (FileManager.default.enumerator(atPath: assetDir.path)?.allObjects as? [String]) ?? []

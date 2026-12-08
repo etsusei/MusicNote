@@ -646,3 +646,31 @@ func runGuitarChordBookChecks() {
     check(GuitarChordBook.lookup("E♭7(♭9,♯11)") == nil, "added notes in brackets are not the plain chord")
     check(GuitarChordBook.lookup("C · G") == nil && GuitarChordBook.lookup("C7♭13") == nil, "no shapes for what is not in the book")
 }
+
+/// `swift run MusicnoteChecks takeimport <dataRoot> <analysisId> <file.mid> [--save]` reads a
+/// MIDI file into a clip the way dropping it on the 练琴 tab does (speed found from the notes,
+/// checked against the transcription) and prints the check; `--save` keeps it as the newest
+/// calibrated take. For a take made outside Logic (e.g. a score aligned to the recording).
+/// The app must not be running on that data root while saving.
+func runTakeImport(_ args: [String]) -> Int32 {
+    guard args.count >= 4, let id = UUID(uuidString: args[2]) else { print("usage: takeimport DATA_ROOT ANALYSIS_ID FILE.mid [--save]"); return 2 }
+    let paths = AppPaths(root: URL(fileURLWithPath: args[1]))
+    do {
+        let store = try Store(url: paths.database)
+        guard let item = store.fetch(AnalysisItem.self, id: id), let timing = item.timing else { print("FAIL clip or timing missing"); return 1 }
+        let revs = store.all(MidiRevision.self, owner: id)
+        let reference = (item.confirmedMidiRevision.flatMap { r in revs.first { $0.revision == r } } ?? revs.max { $0.revision < $1.revision })?.notes ?? []
+        let url = URL(fileURLWithPath: args[3])
+        let read = LogicRoundTrip.read(try MidiFileReader.read(Data(contentsOf: url)), timing: timing, reference: reference)
+        let fitted = LogicRoundTrip.fit(read.take, durationUs: item.durationUs)
+        print("speed \(read.speed) · verdict \(read.report.verdict) · matched \(read.report.matched)/\(read.report.total) · kept \(fitted.notes.count), outside the clip \(fitted.dropped)")
+        guard args.contains("--save") else { return 0 }
+        guard read.report.verdict != .unknown, !fitted.notes.isEmpty else { print("FAIL not saved: the take does not line up with the transcription"); return 1 }
+        let next = (store.all(PracticeMidi.self, owner: id).map(\.revision).max() ?? 0) + 1
+        try store.save(PracticeMidi(analysisId: id, revision: next, notes: fitted.notes, pedals: fitted.pedals, fileName: url.lastPathComponent))
+        print("saved as take \(next)")
+        return 0
+    } catch {
+        print("FAIL \(error)"); return 1
+    }
+}

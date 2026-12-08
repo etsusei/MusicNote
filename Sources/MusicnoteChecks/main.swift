@@ -43,6 +43,9 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "drumwav" {
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "drums" {
     exit(await runDrumExtract(Array(CommandLine.arguments.dropFirst())))
 }
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "takeimport" {
+    exit(runTakeImport(Array(CommandLine.arguments.dropFirst())))
+}
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "practice" {
     exit(await runPracticeFiles(Array(CommandLine.arguments.dropFirst())))
 }
