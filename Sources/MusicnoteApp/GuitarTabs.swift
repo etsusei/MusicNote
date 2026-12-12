@@ -10,6 +10,8 @@ struct GuitarQuotaPrompt: Identifiable {
     var quota: GuitarTabJob.Quota
     /// Points the last run on this clip used, when known.
     var lastUsed: Int?
+    /// A piano check rather than a guitar tab.
+    var piano = false
 }
 
 // MARK: - Guitar tabs

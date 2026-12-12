@@ -66,7 +66,7 @@ struct GuitarTabSection: View {
                 ProgressView().controlSize(.small)
                 Text(run.lastMessage ?? "准备中").font(.control13).foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 16)
-                Text("第 \(run.steps) 步 · \(elapsed(ctx.date.timeIntervalSince(run.startedAt)))")
+                Text("第 \(run.steps) 步 · \(Self.elapsed(ctx.date.timeIntervalSince(run.startedAt)))")
                     .font(.caption12.monospacedDigit()).foregroundStyle(Theme.textMuted).fixedSize()
                 Button("取消") { model.cancelGuitarTab(item.id) }.buttonStyle(SecondaryButtonStyle(compact: true))
             }
@@ -74,8 +74,8 @@ struct GuitarTabSection: View {
     }
 
     private func line(_ tab: GuitarTab) -> String {
-        var parts = ["\(when(tab.startedAt)) 生成", "推理强度 \(EffortLabel.text(tab.effort))"]
-        if let s = tab.seconds { parts.append("用了 \(elapsed(s))") }
+        var parts = ["\(Self.when(tab.startedAt)) 生成", "推理强度 \(EffortLabel.text(tab.effort))"]
+        if let s = tab.seconds { parts.append("用了 \(Self.elapsed(s))") }
         return parts.joined(separator: " · ")
     }
 
@@ -87,12 +87,12 @@ struct GuitarTabSection: View {
         return String(e.prefix(80))
     }
 
-    private func when(_ d: Date) -> String {
+    static func when(_ d: Date) -> String {
         Calendar.current.isDateInToday(d) ? "今天 " + d.formatted(date: .omitted, time: .shortened)
             : d.formatted(.dateTime.month().day().hour().minute())
     }
 
-    private func elapsed(_ s: TimeInterval) -> String {
+    static func elapsed(_ s: TimeInterval) -> String {
         let m = Int(s) / 60, sec = Int(s) % 60
         return m == 0 ? "\(sec) 秒" : sec == 0 || m >= 10 ? "\(m) 分钟" : "\(m) 分 \(sec) 秒"
     }

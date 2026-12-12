@@ -64,14 +64,13 @@ struct SettingsPage: View {
                         }.frame(width: 260)
                         Divider()
                         HStack(spacing: 12) {
-                            Text("吉他谱").frame(width: 110, alignment: .leading)
+                            Text("吉他谱和核对").frame(width: 110, alignment: .leading)
                             Text("GPT‑6.3 Astra").font(.control13).foregroundStyle(Theme.textSecondary)
                             Picker("推理强度", selection: Binding(get: { model.guitarTabEffort },
                                                               set: { model.settings.guitarTabEffort = $0; model.saveSettings() })) {
                                 ForEach(GuitarTabJob.efforts, id: \.self) { Text(EffortLabel.text($0)).tag($0) }
                             }
                             .pickerStyle(.segmented).labelsHidden().frame(width: 220)
-                            Text("用 ChatGPT 自带的 Codex 听吉他分轨，强度越高越慢、用的额度越多").font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
                             Spacer()
                         }
                         Button("刷新状态") { Task { await model.refreshProviders() } }.buttonStyle(.borderless)

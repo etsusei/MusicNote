@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import MusicnoteCore
+import MusicnotePractice
 import Observation
 import UniformTypeIdentifiers
 
@@ -68,6 +69,8 @@ final class AppModel {
     var guitarRuns: [UUID: GuitarTab] = [:]
     var guitarTasks: [UUID: Task<Void, Never>] = [:]
     var guitarQuotaPrompt: GuitarQuotaPrompt?
+    var pianoRuns: [UUID: PianoCheck] = [:]
+    var pianoTasks: [UUID: Task<Void, Never>] = [:]
     /// Clips practised on the guitar (else the piano), as last chosen.
     var practiceGuitar: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "practiceGuitar") ?? []).compactMap(UUID.init))
     @ObservationIgnored var _autoProvider: CodexProvider?

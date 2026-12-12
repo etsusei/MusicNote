@@ -44,7 +44,10 @@ public enum GuitarTabRunner {
         public var firstBarSeconds: Double
         public var barLines: [BarLine]
         public var durationSeconds: Double
-        public var tuning = "standard E2 A2 D3 G3 B3 E4"
+        /// Guitar runs say how the strings are tuned; nil leaves it out.
+        public var tuning: String? = "standard E2 A2 D3 G3 B3 E4"
+        /// Which part of the band the audio is (the clip's chosen stems), when it is not the guitar.
+        public var part: String?
 
         /// The clip's confirmed grid as practice draws it: bar 1 at the anchor, a pickup before it.
         public init(title: String, artist: String, timing: TimingConfirmation, durationUs: Int64) {

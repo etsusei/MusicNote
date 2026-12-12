@@ -22,7 +22,7 @@ struct PracticeSetupStage: View {
             VStack(alignment: .leading, spacing: 32) {
                 begin(takes, guitar: guitar)
                 // The guitar has no Logic round trip: its tab is the model's.
-                if guitar { GuitarTabSection(item: item) } else { calibrate(takes); backing }
+                if guitar { GuitarTabSection(item: item) } else { PianoCheckSection(item: item); calibrate(takes); backing }
             }
             .padding(.horizontal, 32).padding(.vertical, 24)
         }
@@ -31,8 +31,8 @@ struct PracticeSetupStage: View {
             Alert(title: Text("Codex 5 小时额度只剩 \(p.quota.remaining)%"),
                   message: Text([p.lastUsed.map { "上次生成用了 \($0)%" }, p.quota.resetsAt.map { "\($0.formatted(date: .omitted, time: .shortened)) 恢复" }]
                                 .compactMap { $0 }.joined(separator: "，")),
-                  primaryButton: .default(Text("仍然生成")) { model.startGuitarTab(p.itemId) },
-                  secondaryButton: .cancel(Text("先不生成")))
+                  primaryButton: .default(Text(p.piano ? "仍然核对" : "仍然生成")) { p.piano ? model.startPianoCheck(p.itemId) : model.startGuitarTab(p.itemId) },
+                  secondaryButton: .cancel(Text(p.piano ? "先不核对" : "先不生成")))
         }
     }
 
@@ -55,10 +55,9 @@ struct PracticeSetupStage: View {
                 HStack(spacing: 12) {
                     Text("音符").foregroundStyle(Theme.textMuted)
                     if let take = takes.last {
-                        Text("校准版「\(take.fileName)」，\(take.notes.count) 个")
+                        Text(take.fileName == PianoCheckJob.takeName ? "Astra 核对版，\(take.notes.count) 个" : "校准版「\(take.fileName)」，\(take.notes.count) 个")
                     } else {
                         Text("转录结果\(model.practiceNotes(item).map { "，\($0.count) 个" } ?? "")")
-                            + Text(" · 还没在 Logic 里校准").foregroundColor(Theme.textMuted)
                     }
                 }
                 .font(.control13).lineLimit(1).padding(.top, 12)
@@ -77,6 +76,12 @@ struct PracticeSetupStage: View {
                     .buttonStyle(PrimaryButtonStyle()).disabled(running || GuitarTabJob.blocker(item, paths: model.paths) != nil)
                     .help(GuitarTabJob.blocker(item, paths: model.paths) ?? "")
             } else {
+                if !guitar {
+                    let checking = model.pianoTasks[item.id] != nil
+                    Button { model.requestPianoCheck(item.id) } label: { Label(checking ? "核对中…" : "核对", systemImage: "ear") }
+                        .buttonStyle(SecondaryButtonStyle()).disabled(checking || model.pianoCheckBlocker(item) != nil)
+                        .help(model.pianoCheckBlocker(item) ?? "")
+                }
                 Button { model.practicing = item.id } label: { Label("开始练琴", systemImage: guitar ? "guitars" : "pianokeys") }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(item.timing == nil || (guitar ? tab == nil : model.practiceNotes(item) == nil))
