@@ -60,6 +60,13 @@ final class AudioEngine: @unchecked Sendable {
     /// Muted guitar sounds for guitar practice: palm mute (GM 28) and dead notes (Funk Guitar, bank 8).
     private let palmSampler = AVAudioUnitSampler()
     private let deadSampler = AVAudioUnitSampler()
+    /// The instrument samplers (not the drums) reach the main mixer through their own bus and a
+    /// peak limiter, so the demo can be turned up past full (`setInstrumentVolume` above 1)
+    /// without clipping. At a 1 ms attack the limiter adds about 1 ms.
+    private let midiBus = AVAudioMixerNode()
+    private let midiLimiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     /// Notes sounding on those two, as sound << 8 | pitch.
     private var activeMuted = Set<UInt16>()
     private var eventCursor = 0
@@ -97,11 +104,17 @@ final class AudioEngine: @unchecked Sendable {
     private var previewing = Set<UInt8>()
 
     private init() {
-        engine.attach(sampler)
-        engine.connect(sampler, to: engine.mainMixerNode, format: nil)
+        engine.attach(midiBus)
+        engine.attach(midiLimiter)
+        engine.connect(midiBus, to: midiLimiter, format: nil)
+        engine.connect(midiLimiter, to: engine.mainMixerNode, format: nil)
+        AudioUnitSetParameter(midiLimiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.001, 0)
+        for s in [sampler, palmSampler, deadSampler] {
+            engine.attach(s)
+            engine.connect(s, to: midiBus, fromBus: 0, toBus: midiBus.nextAvailableInputBus, format: nil)
+        }
         engine.attach(drumSampler)
         engine.connect(drumSampler, to: engine.mainMixerNode, format: nil)
-        for s in [palmSampler, deadSampler] { engine.attach(s); engine.connect(s, to: engine.mainMixerNode, format: nil) }
         configure(sampleRate: 44100)
         loadDrumKit()
     }
@@ -329,12 +342,17 @@ final class AudioEngine: @unchecked Sendable {
         return max(0, p)
     }
 
-    /// Level of the built-in instrument that plays the MIDI (0–1).
+    /// Level of the built-in instrument that plays the MIDI, 0–`maxInstrumentVolume`: up to 1 the
+    /// samplers' own level, above it up to 12 dB more ahead of the limiter.
     func setInstrumentVolume(_ v: Float) {
-        instrumentVolume = max(0, min(1, v))
-        sampler.volume = midiAudible ? instrumentVolume : 0
+        instrumentVolume = max(0, min(Self.maxInstrumentVolume, v))
+        sampler.volume = midiAudible ? min(1, instrumentVolume) : 0
         syncMutedVolume()
+        let boostDb = max(0, instrumentVolume - 1) * 12
+        AudioUnitSetParameter(midiLimiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, boostDb, 0)
     }
+
+    static let maxInstrumentVolume: Float = 2
 
     private var instrumentVolume: Float = 1
 

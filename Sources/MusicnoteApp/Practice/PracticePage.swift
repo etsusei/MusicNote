@@ -252,7 +252,7 @@ struct PracticeTopBar: View {
                 .buttonStyle(.plain).help("用自带音色把 MIDI 弹出来，可以核对校准后的音符")
                 if session.settings.midiOn {
                     Slider(value: Binding(get: { Double(session.settings.midiGain) }, set: { session.setMidiGain(Float($0), save: false) }),
-                           in: 0...1) { editing in if !editing { session.persist() } }
+                           in: 0...Double(AudioEngine.maxInstrumentVolume)) { editing in if !editing { session.persist() } }
                         .frame(width: 72).tint(palette.accent).accessibilityLabel("示范音音量").help("示范音音量")
                 }
             }

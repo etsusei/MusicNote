@@ -345,7 +345,7 @@ final class PracticeSessionModel {
     }
 
     func setMidiGain(_ gain: Float, save: Bool = true) {
-        settings.midiGain = max(0, min(1, gain))
+        settings.midiGain = max(0, min(AudioEngine.maxInstrumentVolume, gain))
         AudioEngine.shared.setInstrumentVolume(settings.midiGain)
         if save { persist() }
     }
