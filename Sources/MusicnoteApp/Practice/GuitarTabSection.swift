@@ -17,36 +17,32 @@ struct GuitarTabSection: View {
         // A run newer than the tab that didn't make it (or was cut off when the app quit).
         let missed = tabs.last { $0.status != .succeeded && $0.id != running?.id && $0.startedAt > (usable?.startedAt ?? .distantPast) }
         let stale = tabs.last { $0.status == .succeeded && $0.trimRevision != item.trimRevision }
+        let blocker = GuitarTabJob.blocker(item, paths: model.paths)
+        // Nothing to say before the first run: the button to make one is in the card above.
+        if running != nil || usable != nil || missed != nil || stale != nil || blocker != nil {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("吉他谱").font(.sectionHeading)
-                Text("GPT‑6.3 Astra 听吉他分轨写谱 · 推理强度在设置里改").font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
-            }
+            Text("吉他谱").font(.sectionHeading)
             HStack(spacing: 8) {
                 if let running {
                     progress(running)
                 } else if let usable {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(line(usable)).font(.control13).foregroundStyle(Theme.textSecondary)
-                        if let missed { Text("\(when(missed.startedAt)) 重新生成没完成：\(reason(missed))，还在用原来这版").font(.caption12).foregroundStyle(Theme.textMuted) }
+                        if let missed { Text("重新生成没完成：\(reason(missed))").font(.caption12).foregroundStyle(Theme.textMuted) }
                     }
                     Spacer(minLength: 16)
                     Button("在 MuseScore 打开") { model.openGuitarTab(usable) }.buttonStyle(SecondaryButtonStyle(compact: true))
-                        .help("带六线谱的 MuseScore 文件；闷音在 MuseScore 里放不出闷音的声音，练琴页的示范音可以")
+
                     Button("看报告") { reportOpen = true }.buttonStyle(SecondaryButtonStyle(compact: true))
                     generate("重新生成", tab: usable)
-                } else if let why = GuitarTabJob.blocker(item, paths: model.paths) {
-                    Text(why).font(.control13).foregroundStyle(Theme.textSecondary)
+                } else if let blocker {
+                    Text(blocker).font(.control13).foregroundStyle(Theme.textSecondary)
                     Spacer()
                 } else {
-                    Group {
-                        if let missed { Text("没有生成出来：\(reason(missed))") }
-                        else if stale != nil { Text("片段裁剪过，原来的吉他谱对不上了") }
-                        else { Text("Astra 先完整听一遍，再自己分声道、转录、合成回听改错。中等推理，十几秒的片段大约 6 分钟") }
-                    }
-                    .font(.control13).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                    Text(missed.map { "没生成出来：\(reason($0))" } ?? "片段裁剪过，要重新生成")
+                        .font(.control13).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     Spacer(minLength: 16)
-                    generate(missed == nil && stale == nil ? "生成吉他谱" : "重新生成", tab: nil)
+                    generate("重新生成", tab: nil)
                 }
             }
             .padding(.top, 12).frame(minHeight: 40)
@@ -55,13 +51,6 @@ struct GuitarTabSection: View {
         .sheet(isPresented: $reportOpen) {
             if let usable { GuitarTabReportSheet(title: "吉他谱报告", text: model.guitarTabReport(usable, item: item)) }
         }
-        .alert(item: Binding(get: { model.guitarQuotaPrompt?.itemId == item.id ? model.guitarQuotaPrompt : nil },
-                             set: { model.guitarQuotaPrompt = $0 })) { p in
-            Alert(title: Text("Codex 5 小时额度只剩 \(p.quota.remaining)%"),
-                  message: Text((p.lastUsed.map { "上一段吉他谱用了 \($0)%。" } ?? "") + "额度用完时会中途停下，这次的结果就没了。"
-                                + (p.quota.resetsAt.map { "\($0.formatted(date: .omitted, time: .shortened)) 恢复" } ?? "")),
-                  primaryButton: .default(Text("仍然生成")) { model.startGuitarTab(p.itemId) },
-                  secondaryButton: .cancel(Text("先不生成")))
         }
     }
 
@@ -69,7 +58,6 @@ struct GuitarTabSection: View {
         Button(title) { model.requestGuitarTab(item.id) }
             .buttonStyle(SecondaryButtonStyle(compact: true))
             .disabled(GuitarTabJob.blocker(item, paths: model.paths) != nil)
-            .help(tab == nil ? "推理强度 \(EffortLabel.text(model.guitarTabEffort))" : "成功后替换现在这版，没成功就还用这版")
     }
 
     private func progress(_ run: GuitarTab) -> some View {

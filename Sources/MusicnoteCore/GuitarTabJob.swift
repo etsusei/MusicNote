@@ -14,15 +14,58 @@ public enum GuitarTabJob {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Why a clip can't get a tab yet, or nil when it can.
+    /// Why a clip can't get a tab yet, or nil when it can. A missing guitar stem is no reason:
+    /// the run separates the clip again.
     public static func blocker(_ item: AnalysisItem, paths: AppPaths) -> String? {
         if !item.hasValidTiming || item.timing == nil { return "先确认速度和小节线" }
-        if item.separation?.isUnseparated == true { return "这个片段没有拆轨，没有吉他分轨" }
-        if item.separation == nil { return "还没有拆轨" }
-        if stem(item, paths: paths) == nil {
-            return item.separation?.stem(.guitar) == nil ? "拆轨结果里没有吉他分轨" : "吉他分轨已经删了"
-        }
         return nil
+    }
+
+    static let noGuitar = WorkerError(code: "NO_GUITAR", message: "这一段里没有吉他", retryable: false)
+
+    /// The clip's own stems other than the guitar, when they are all still there.
+    private static func others(_ item: AnalysisItem, paths: AppPaths) -> [StemAsset]? {
+        guard let sep = item.separation, !sep.isUnseparated, !sep.candidatesDeleted, sep.stem(.guitar) != nil else { return nil }
+        let rest = sep.stems.filter { $0.kind != .guitar }
+        return rest.allSatisfy({ FileManager.default.fileExists(atPath: paths.url(relative: $0.relativePath).path) }) ? rest : nil
+    }
+
+    /// The guitar stem and, beside the tab, the clip without it (`backing.mp3`): from the clip's
+    /// own stems when it still has them, else from a fresh separation into the run's folder
+    /// (the clip's stems, MIDI and harmony are left as they are).
+    public static func guitarAndBacking(_ item: AnalysisItem, dir: URL, paths: AppPaths, pipeline: Pipeline,
+                                         say: @escaping @Sendable (String) -> Void) async throws -> URL {
+        let backing = dir.appendingPathComponent("backing.mp3")
+        let fm = FileManager.default
+        if let guitar = stem(item, paths: paths) {
+            if item.separation?.stem(.guitar)?.level == .silent { throw noGuitar }
+            if let rest = others(item, paths: paths), let sep = item.separation {
+                say("合成去掉吉他的伴奏")
+                if let b = try? await pipeline.mixBacking(rest, frames: sep.frames, into: dir), paths.url(relative: b.relativePath) != backing {
+                    try? fm.moveItem(at: paths.url(relative: b.relativePath), to: backing)
+                }
+                if fm.fileExists(atPath: backing.path) { return guitar }
+            } else if item.selectedStem == .guitar, let b = item.separation?.backing,
+                      fm.fileExists(atPath: paths.url(relative: b.relativePath).path) {
+                try? fm.copyItem(at: paths.url(relative: b.relativePath), to: backing)
+                return guitar
+            }
+        }
+        say("拆出吉他分轨")
+        let sepDir = dir.appendingPathComponent("work/separate", isDirectory: true)
+        let stemsDir = dir.appendingPathComponent("work/stems", isDirectory: true)
+        let fresh = try await pipeline.separate(item, jobDir: sepDir, publishTo: stemsDir) { p in
+            say(p.total.map { "拆出吉他分轨 \(p.completed)/\($0)" } ?? "拆出吉他分轨：\(p.stage)")
+        }
+        guard let g = fresh.stem(.guitar) else { throw WorkerError(code: "STEM_MISSING", message: "拆轨结果里没有吉他", retryable: false) }
+        // Nothing for the model to hear: stop before it spends any allowance.
+        if g.level == .silent { throw noGuitar }
+        say("合成去掉吉他的伴奏")
+        if let b = try? await pipeline.mixBacking(fresh.stems.filter { $0.kind != .guitar }, frames: fresh.frames, into: dir),
+           paths.url(relative: b.relativePath) != backing {
+            try? fm.moveItem(at: paths.url(relative: b.relativePath), to: backing)
+        }
+        return paths.url(relative: g.relativePath)
     }
 
     /// The tab practice uses: the clip's run that succeeded on the current trim.
@@ -51,9 +94,13 @@ public enum GuitarTabJob {
         let dir = paths.url(relative: start.directory)
         let before = await quota(codex: tools.guitarCodex)
         do {
-            guard let timing = item.timing, let stem = stem(item, paths: paths) else {
-                throw WorkerError(code: "STEM_MISSING", message: blocker(item, paths: paths) ?? "没有吉他分轨", retryable: false)
+            guard let timing = item.timing, blocker(item, paths: paths) == nil else {
+                throw WorkerError(code: "TIMING_MISSING", message: blocker(item, paths: paths) ?? "先确认速度和小节线", retryable: false)
             }
+            let stem = try await guitarAndBacking(item, dir: dir, paths: paths, pipeline: pipeline) { m in
+                box.update { $0.lastMessage = m }; onUpdate(box.value)
+            }
+            try Task.checkCancellation()
             let config = GuitarTabRunner.Config(codex: tools.guitarCodex, model: start.model, effort: start.effort,
                                                 toolsBin: tools.guitarToolsBin, promptTemplate: URL(fileURLWithPath: tools.workers + "/guitartab/PROMPT.md"),
                                                 soundFont: tools.soundFont)
@@ -111,6 +158,12 @@ public enum GuitarTabJob {
     public static func guitarAudio(_ tab: GuitarTab, item: AnalysisItem, paths: AppPaths) -> URL? {
         let kept = paths.url(relative: tab.directory).appendingPathComponent("guitar.mp3")
         return FileManager.default.fileExists(atPath: kept.path) ? kept : stem(item, paths: paths)
+    }
+
+    /// The clip without the guitar, made with the tab.
+    public static func backing(_ tab: GuitarTab, paths: AppPaths) -> URL? {
+        let url = paths.url(relative: tab.directory).appendingPathComponent("backing.mp3")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The files a finished run leaves for the user.

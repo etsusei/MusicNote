@@ -85,6 +85,17 @@ func runGuitarTab(_ args: [String]) async -> Int32 {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
         let settings = AppSettings.load(paths, defaults: .defaults(projectRoot: root, separatorBinary: root + "/.build/release/StemSeparator"))
         if let why = GuitarTabJob.blocker(item, paths: paths) { print("FAIL \(why)"); return 1 }
+        if args.contains("--audio-only") {
+            // Only the guitar stem and the backing without it, into a scratch folder.
+            let pipeline = Pipeline(store: store, paths: paths, tools: settings.tools)
+            let dir = paths.analysisAssets(item.id).appendingPathComponent("guitar-tab/audio-check", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let t0 = Date()
+            let guitar = try await GuitarTabJob.guitarAndBacking(item, dir: dir, paths: paths, pipeline: pipeline) { print("  · \($0)") }
+            let backing = dir.appendingPathComponent("backing.mp3")
+            print("guitar \(guitar.path)\nbacking \(FileManager.default.fileExists(atPath: backing.path) ? backing.path : "MISSING") in \(Int(Date().timeIntervalSince(t0))) s")
+            return FileManager.default.fileExists(atPath: guitar.path) && FileManager.default.fileExists(atPath: backing.path) ? 0 : 1
+        }
         let model = option("--model") ?? settings.guitarTabModel ?? GuitarTabJob.defaultModel
         let effort = option("--effort") ?? settings.guitarTabEffort ?? GuitarTabJob.defaultEffort
         let start = try GuitarTabJob.begin(item, paths: paths, store: store, model: model, effort: effort)

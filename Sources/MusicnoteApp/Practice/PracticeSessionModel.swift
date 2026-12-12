@@ -220,7 +220,9 @@ final class PracticeSessionModel {
             // The guitar stem the tab was written from; "without it" only when the stem the
             // clip was transcribed from is the guitar (the backing is everything but that stem).
             if let url = GuitarTabJob.guitarAudio(guitar.tab, item: item, paths: model.paths) { sources.append((.stem, url, 0, durationUs)) }
-            if item.selectedStem == .guitar, let url = model.backingURL(item) { sources.append((.backing, url, 0, durationUs)) }
+            if let url = GuitarTabJob.backing(guitar.tab, paths: model.paths) ?? (item.selectedStem == .guitar ? model.backingURL(item) : nil) {
+                sources.append((.backing, url, 0, durationUs))
+            }
         } else {
             if let stem = item.separation.flatMap({ $0.mix ?? item.selectedStem.flatMap($0.stem) }) {
                 let url = model.paths.url(relative: stem.relativePath)
