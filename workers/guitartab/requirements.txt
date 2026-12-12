@@ -1,0 +1,10 @@
+# 吉他谱流程给模型准备的工具：转录候选音（basic-pitch，ONNX 后端）、音频分析、写 Guitar Pro 文件
+basic-pitch[onnx]
+librosa
+soundfile
+scipy
+numpy
+pyguitarpro
+mido
+pretty_midi
+setuptools<81  # resampy 还在 import pkg_resources

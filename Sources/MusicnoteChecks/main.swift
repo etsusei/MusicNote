@@ -46,6 +46,9 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "drums" {
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "takeimport" {
     exit(runTakeImport(Array(CommandLine.arguments.dropFirst())))
 }
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "guitartab" {
+    exit(await runGuitarTab(Array(CommandLine.arguments.dropFirst())))
+}
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "practice" {
     exit(await runPracticeFiles(Array(CommandLine.arguments.dropFirst())))
 }
@@ -885,6 +888,7 @@ runHeldChordChecks()
 runWaveformChecks()
 runGuitarChordBookChecks()
 runPracticeWaitChecks()
+runGuitarTabChecks()
 
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

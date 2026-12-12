@@ -75,6 +75,8 @@ public struct ToolSettings: Codable, Hashable, Sendable {
     /// The browser whose site login yt-dlp borrows; nil means anonymous, the default.
     public var ytDlpCookiesBrowser: String?
     public var denoPath: String?
+    /// Codex used for guitar tabs (needs audio input); nil means the one inside ChatGPT.app.
+    public var guitarCodexPath: String?
 
     public var ytDlp: String {
         get { ytDlpPath ?? "/opt/homebrew/bin/yt-dlp" }
@@ -114,7 +116,8 @@ public struct ToolSettings: Codable, Hashable, Sendable {
         var out: [String] = []
         for (name, path) in [("ffmpeg", ffmpeg), ("ffprobe", ffprobe), ("yt-dlp", ytDlp), ("deno", deno), ("Python", systemPython),
                              ("Essentia", essentiaPython), ("Musicpy", musicpyPython), ("MuScriptor", muscriptorPython),
-                             ("拆轨程序", separatorBinary), ("音色库", soundFont), ("MT3", mt3Python)] where !fm.fileExists(atPath: path) {
+                             ("拆轨程序", separatorBinary), ("音色库", soundFont), ("MT3", mt3Python),
+                             ("吉他谱工具", guitarToolsBin + "/python")] where !fm.fileExists(atPath: path) {
             out.append(name)
         }
         return out
@@ -128,6 +131,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var defaultProvider: String
     public var providerModels: [String: String]
     public var providerEfforts: [String: String]
+    /// The guitar-tab agent's model and reasoning effort; nil means GPT-6.3 Astra at medium.
+    public var guitarTabModel: String?
+    public var guitarTabEffort: String?
 
     public init(tools: ToolSettings) {
         self.tools = tools; instrument = .piano; theme = "system"; defaultProvider = "codex"
