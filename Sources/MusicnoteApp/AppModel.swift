@@ -118,6 +118,8 @@ final class AppModel {
         rebuildProviders()
         chat = ChatController(app: self)
         interruptedJobs = pipeline.recoverOnLaunch()
+        GuitarTabJob.recoverOnLaunch(store: db, paths: paths)
+        PianoCheckJob.recoverOnLaunch(store: db, paths: paths)
         reload()
         if startServices {
             AudioEngine.shared.loadSoundFont(URL(fileURLWithPath: settings.tools.soundFont))

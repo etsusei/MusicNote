@@ -37,6 +37,18 @@ func runPianoCheckChecks() {
     eq(c.changed, 2, "held longer, or struck 40 ms later, is changed")
     eq(c.added, 2, "a new pitch is added")
     eq(c.removed, 1, "the pitch it replaced is removed")
+
+    // A failed run keeps its text and loses its audio and scratch files.
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("musicnote-discard-\(UUID().uuidString)", isDirectory: true)
+    for sub in ["input", "work", "out"] { try? fm.createDirectory(at: dir.appendingPathComponent(sub), withIntermediateDirectories: true) }
+    for f in ["input/guitar.mp3", "work/x.py", "guitar.mp3", "backing.mp3", "out/compare.wav", "out/report.md", "meta.json"] {
+        fm.createFile(atPath: dir.appendingPathComponent(f).path, contents: Data("x".utf8))
+    }
+    GuitarTabJob.discard(dir)
+    let left = ((fm.enumerator(atPath: dir.path)?.allObjects as? [String]) ?? []).sorted()
+    eq(left, ["meta.json", "out", "out/report.md"], "a failed run keeps only text")
+    try? fm.removeItem(at: dir)
 }
 
 /// `pianocheck DATA_ROOT ANALYSIS_ID [--effort low|medium|high|xhigh] [--model ID] [--prepare-only]`:

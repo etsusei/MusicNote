@@ -94,6 +94,7 @@ public enum PianoCheckJob {
             }
         }
         box.update { $0.finishedAt = Date() }
+        if box.value.status == .failed { tidy(dir) }
         if box.value.status == .cancelled {
             remove(box.value, paths: paths, store: store)
             onUpdate(box.value)
@@ -108,6 +109,15 @@ public enum PianoCheckJob {
         }
         onUpdate(box.value)
         return box.value
+    }
+
+    /// A run the app quit in the middle of: marked failed and its audio and scratch files deleted.
+    public static func recoverOnLaunch(store: Store, paths: AppPaths) {
+        for var check in store.all(PianoCheck.self) where check.status == .running {
+            check.status = .failed; check.error = "app 中途退出了"; check.finishedAt = check.finishedAt ?? Date()
+            try? store.save(check)
+            tidy(paths.url(relative: check.directory))
+        }
     }
 
     /// Deletes a run's record and folder (the take it made stays).
@@ -162,14 +172,11 @@ public enum PianoCheckJob {
         guard r.status == 0 else { throw WorkerError(code: "ENCODE_FAILED", message: "音频编码失败") }
     }
 
-    /// Keeps the model's notes and report; the audio and scratch files go.
+    /// Keeps the model's notes and report, after a run that worked or failed; the audio and
+    /// scratch files go.
     private static func tidy(_ dir: URL) {
-        let fm = FileManager.default
-        for sub in ["input", "work"] { try? fm.removeItem(at: dir.appendingPathComponent(sub)) }
-        let out = dir.appendingPathComponent("out")
-        for f in (try? fm.contentsOfDirectory(atPath: out.path)) ?? [] where [".wav", ".mp3", ".flac"].contains(where: f.lowercased().hasSuffix) {
-            try? fm.removeItem(at: out.appendingPathComponent(f))
-        }
+        for sub in ["input", "work"] { try? FileManager.default.removeItem(at: dir.appendingPathComponent(sub)) }
+        GuitarTabJob.removeAudio(in: dir.appendingPathComponent("out"))
     }
 
     private final class Box: @unchecked Sendable {

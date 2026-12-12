@@ -132,6 +132,7 @@ public enum GuitarTabJob {
             }
         }
         box.update { $0.finishedAt = Date() }
+        if box.value.status == .failed { discard(dir) }
         if box.value.status == .cancelled {
             remove(box.value, paths: paths, store: store)
             onUpdate(box.value)
@@ -146,6 +147,30 @@ public enum GuitarTabJob {
         }
         onUpdate(box.value)
         return box.value
+    }
+
+    /// A run the app quit in the middle of: marked failed and its audio and scratch files deleted.
+    public static func recoverOnLaunch(store: Store, paths: AppPaths) {
+        for var tab in store.all(GuitarTab.self) where tab.status == .running {
+            tab.status = .failed; tab.error = "app 中途退出了"; tab.finishedAt = tab.finishedAt ?? Date()
+            try? store.save(tab)
+            discard(paths.url(relative: tab.directory))
+        }
+    }
+
+    /// What a failed run leaves: the report and whatever text the model wrote. The stem copy,
+    /// the backing, the input and the scratch files go.
+    public static func discard(_ dir: URL) {
+        let fm = FileManager.default
+        for name in ["input", "work", "guitar.mp3", "backing.mp3"] { try? fm.removeItem(at: dir.appendingPathComponent(name)) }
+        removeAudio(in: dir.appendingPathComponent("out"))
+    }
+
+    public static func removeAudio(in dir: URL) {
+        let fm = FileManager.default
+        for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where [".wav", ".mp3", ".flac", ".m4a", ".aiff"].contains(where: f.lowercased().hasSuffix) {
+            try? fm.removeItem(at: dir.appendingPathComponent(f))
+        }
     }
 
     /// Deletes a run's record and folder.
@@ -260,10 +285,7 @@ public enum GuitarTabJob {
         let fm = FileManager.default
         try? fm.moveItem(at: dir.appendingPathComponent("input/guitar.mp3"), to: dir.appendingPathComponent("guitar.mp3"))
         for sub in ["input", "work"] { try? fm.removeItem(at: dir.appendingPathComponent(sub)) }
-        let out = dir.appendingPathComponent("out")
-        for f in (try? fm.contentsOfDirectory(atPath: out.path)) ?? [] where [".wav", ".mp3", ".flac"].contains(where: f.lowercased().hasSuffix) {
-            try? fm.removeItem(at: out.appendingPathComponent(f))
-        }
+        removeAudio(in: dir.appendingPathComponent("out"))
     }
 
     private final class Box: @unchecked Sendable {
