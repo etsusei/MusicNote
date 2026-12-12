@@ -298,7 +298,13 @@ struct PracticeTopBar: View {
     private func hint(_ kind: PracticeBacking) -> String {
         switch kind {
         case .original: "配着原曲练"
-        case .stem: "只听这一轨"
+        case .stem: session.guitar.map { g in
+            switch g.tab.tracks[g.track].side {
+            case .left: "只放吉他分轨的左声道（两只耳朵都是），另一把吉他只剩漏进来的一点"
+            case .right: "只放吉他分轨的右声道（两只耳朵都是），另一把吉他只剩漏进来的一点"
+            case .center: "只听吉他分轨"
+            }
+        } ?? "只听这一轨"
         case .backing: "原曲去掉这一轨，由你来弹"
         case .off: "不放伴奏"
         }

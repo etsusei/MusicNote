@@ -230,11 +230,15 @@ final class PracticeSessionModel {
         }
         sources.sort { a, _ in a.0 == settings.backing }
         let rate = Self.sampleRate
+        // A guitar on one side of the stem: play only that side, in both ears, so the other
+        // guitar fades to what bleeds into it.
+        let side = guitar.map { $0.tab.tracks[$0.track].side } ?? .center
         loader = Task { [weak self] in
             for (kind, url, start, end) in sources {
                 if Task.isCancelled { return }
                 let loaded = await Task.detached(priority: .userInitiated) { () -> (AudioTrack, [Float])? in
                     guard let buffer = try? AudioLoader.loadClip(url, startUs: start, endUs: end, sampleRate: rate) else { return nil }
+                    if kind == .stem, side != .center { Self.keepChannel(side == .left ? 0 : 1, of: buffer) }
                     return (AudioTrack(id: kind.rawValue, buffer: buffer), Self.peaks(buffer))
                 }.value
                 guard let self, !Task.isCancelled else { return }
@@ -247,6 +251,13 @@ final class PracticeSessionModel {
                 self.setBacking([.original, .stem, .backing].first { self.available.contains($0) } ?? .off)
             }
         }
+    }
+
+    /// Copies one channel over the others.
+    nonisolated private static func keepChannel(_ keep: Int, of buffer: AVAudioPCMBuffer) {
+        guard let data = buffer.floatChannelData, buffer.format.channelCount > 1, keep < Int(buffer.format.channelCount) else { return }
+        let n = Int(buffer.frameLength)
+        for ch in 0..<Int(buffer.format.channelCount) where ch != keep { data[ch].update(from: data[keep], count: n) }
     }
 
     /// Enough detail for a timeline as wide as a big screen.

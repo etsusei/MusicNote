@@ -309,6 +309,9 @@ enum DebugPractice {
             await wait(2)
             await shot("guitar-playing")
             note("played to \(Double(s.positionUs) / 1e6) s")
+            if let w = s.waveforms[.stem], let o = s.waveforms[.original] {
+                note("stem loudness \(String(format: "%.3f", w.reduce(0, +) / Float(max(1, w.count)))) vs original \(String(format: "%.3f", o.reduce(0, +) / Float(max(1, o.count))))")
+            }
             s.togglePlay()
             return
         }
