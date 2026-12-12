@@ -25,8 +25,15 @@ public enum GuitarTabJob {
         return nil
     }
 
-    /// Starts a record for a run (saved as running) and its folder.
+    /// The tab practice uses: the clip's run that succeeded on the current trim.
+    public static func usable(_ tabs: [GuitarTab], item: AnalysisItem) -> GuitarTab? {
+        tabs.filter { $0.status == .succeeded && $0.trimRevision == item.trimRevision }.max { $0.startedAt < $1.startedAt }
+    }
+
+    /// Starts a record for a run (saved as running) and its folder. Earlier runs that didn't
+    /// succeed go; the tab that did stays until this run replaces it.
     public static func begin(_ item: AnalysisItem, paths: AppPaths, store: Store, model: String, effort: String) throws -> GuitarTab {
+        for old in store.all(GuitarTab.self, owner: item.id) where old.status != .succeeded { remove(old, paths: paths, store: store) }
         let id = UUID()
         let dir = paths.analysisAssets(item.id).appendingPathComponent("guitar-tab/\(id.uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -42,6 +49,7 @@ public enum GuitarTabJob {
                            tools: ToolSettings, onUpdate: @escaping @Sendable (GuitarTab) -> Void) async -> GuitarTab {
         let box = Box(start)
         let dir = paths.url(relative: start.directory)
+        let before = await quota(codex: tools.guitarCodex)
         do {
             guard let timing = item.timing, let stem = stem(item, paths: paths) else {
                 throw WorkerError(code: "STEM_MISSING", message: blocker(item, paths: paths) ?? "没有吉他分轨", retryable: false)
@@ -77,9 +85,95 @@ public enum GuitarTabJob {
             }
         }
         box.update { $0.finishedAt = Date() }
+        if box.value.status == .cancelled {
+            remove(box.value, paths: paths, store: store)
+            onUpdate(box.value)
+            return box.value
+        }
+        if let before, let after = await quota(codex: tools.guitarCodex), before.resetsAt == after.resetsAt {
+            box.update { $0.quotaUsed = max(0, after.usedPercent - before.usedPercent) }
+        }
         try? store.save(box.value)
+        if box.value.status == .succeeded {
+            for old in store.all(GuitarTab.self, owner: item.id) where old.id != box.value.id { remove(old, paths: paths, store: store) }
+        }
         onUpdate(box.value)
         return box.value
+    }
+
+    /// Deletes a run's record and folder.
+    public static func remove(_ tab: GuitarTab, paths: AppPaths, store: Store) {
+        try? store.delete(GuitarTab.self, id: tab.id)
+        try? FileManager.default.removeItem(at: paths.url(relative: tab.directory))
+    }
+
+    /// The guitar audio for practice: the copy kept with the tab, else the stem.
+    public static func guitarAudio(_ tab: GuitarTab, item: AnalysisItem, paths: AppPaths) -> URL? {
+        let kept = paths.url(relative: tab.directory).appendingPathComponent("guitar.mp3")
+        return FileManager.default.fileExists(atPath: kept.path) ? kept : stem(item, paths: paths)
+    }
+
+    /// The files a finished run leaves for the user.
+    public static func file(_ tab: GuitarTab, _ name: String, paths: AppPaths) -> URL? {
+        let url = paths.url(relative: tab.directory).appendingPathComponent("out/\(name)")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    // MARK: Codex allowance
+
+    public struct Quota: Sendable, Equatable {
+        /// Percent of the 5-hour window used.
+        public var usedPercent: Int
+        public var resetsAt: Date?
+        public var remaining: Int { max(0, 100 - usedPercent) }
+    }
+
+    /// Asks Codex how much of the 5-hour allowance is used; nil when it can't say (not logged in,
+    /// no codex, no answer within 15 s).
+    public static func quota(codex: String) async -> Quota? {
+        guard FileManager.default.isExecutableFile(atPath: codex) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: codex)
+        p.arguments = ["app-server"]
+        let inp = Pipe(), out = Pipe()
+        p.standardInput = inp; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        let once = Once<Quota?>()
+        return await withCheckedContinuation { (c: CheckedContinuation<Quota?, Never>) in
+            once.set { q in
+                out.fileHandleForReading.readabilityHandler = nil
+                if p.isRunning { p.terminate() }
+                c.resume(returning: q)
+            }
+            var pending = Data()
+            out.fileHandleForReading.readabilityHandler = { h in
+                let chunk = h.availableData
+                if chunk.isEmpty { once.fire(nil); return }
+                pending.append(chunk)
+                while let nl = pending.firstIndex(of: 0x0A) {
+                    let line = pending[pending.startIndex..<nl]
+                    pending.removeSubrange(pending.startIndex...nl)
+                    guard let m = try? JSONSerialization.jsonObject(with: line) as? [String: Any], (m["id"] as? Int) == 2 else { continue }
+                    let primary = ((m["result"] as? [String: Any])?["rateLimits"] as? [String: Any])?["primary"] as? [String: Any]
+                    guard let used = primary?["usedPercent"] as? Int else { once.fire(nil); return }
+                    once.fire(Quota(usedPercent: used, resetsAt: (primary?["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) }))
+                }
+            }
+            do { try p.run() } catch { once.fire(nil); return }
+            let lines = [#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"musicnote","version":"1"}}}"#,
+                         #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read","params":{}}"#]
+            inp.fileHandleForWriting.write(Data((lines.joined(separator: "\n") + "\n").utf8))
+            DispatchQueue.global().asyncAfter(deadline: .now() + 15) { once.fire(nil) }
+        }
+    }
+
+    private final class Once<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var action: ((T) -> Void)?
+        func set(_ f: @escaping (T) -> Void) { lock.lock(); action = f; lock.unlock() }
+        func fire(_ v: T) {
+            lock.lock(); let f = action; action = nil; lock.unlock()
+            f?(v)
+        }
     }
 
     /// The clip from the original mix as MP3, for the model to compare against.
@@ -107,9 +201,11 @@ public enum GuitarTabJob {
         }
     }
 
-    /// Keeps the tab, the files to open and the report; drops the inputs, scratch and audio.
+    /// Keeps the tab, the files to open, the report and the guitar stem it was written from
+    /// (practice plays it, and the stems may be deleted later); drops the rest.
     private static func tidy(_ dir: URL) {
         let fm = FileManager.default
+        try? fm.moveItem(at: dir.appendingPathComponent("input/guitar.mp3"), to: dir.appendingPathComponent("guitar.mp3"))
         for sub in ["input", "work"] { try? fm.removeItem(at: dir.appendingPathComponent(sub)) }
         let out = dir.appendingPathComponent("out")
         for f in (try? fm.contentsOfDirectory(atPath: out.path)) ?? [] where [".wav", ".mp3", ".flac"].contains(where: f.lowercased().hasSuffix) {

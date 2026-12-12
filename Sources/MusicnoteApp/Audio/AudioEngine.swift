@@ -26,7 +26,11 @@ struct ScheduledNote: Hashable, Sendable {
     var velocity: UInt8
     /// Played on the drum kit (GM percussion) instead of the melodic instrument.
     var drum = false
+    /// A guitar note played muted: on the palm-muted or the dead-note (funk) guitar.
+    var guitar: GuitarSound = .open
 }
+
+enum GuitarSound: UInt8, Sendable { case open, palmMute, dead }
 
 struct MetronomeConfig: Sendable {
     var enabled = false
@@ -52,7 +56,12 @@ final class AudioEngine: @unchecked Sendable {
     private var lock = os_unfair_lock()
     // Render state (guarded by lock)
     private var tracks: [AudioTrack] = []
-    private var events: [(frame: Int64, pitch: UInt8, velocity: UInt8, on: Bool, drum: Bool)] = []
+    private var events: [(frame: Int64, pitch: UInt8, velocity: UInt8, on: Bool, drum: Bool, sound: UInt8)] = []
+    /// Muted guitar sounds for guitar practice: palm mute (GM 28) and dead notes (Funk Guitar, bank 8).
+    private let palmSampler = AVAudioUnitSampler()
+    private let deadSampler = AVAudioUnitSampler()
+    /// Notes sounding on those two, as sound << 8 | pitch.
+    private var activeMuted = Set<UInt16>()
     private var eventCursor = 0
     private var midiMuted = false
     private var midiSolo = false
@@ -92,6 +101,7 @@ final class AudioEngine: @unchecked Sendable {
         engine.connect(sampler, to: engine.mainMixerNode, format: nil)
         engine.attach(drumSampler)
         engine.connect(drumSampler, to: engine.mainMixerNode, format: nil)
+        for s in [palmSampler, deadSampler] { engine.attach(s); engine.connect(s, to: engine.mainMixerNode, format: nil) }
         configure(sampleRate: 44100)
         loadDrumKit()
     }
@@ -136,6 +146,22 @@ final class AudioEngine: @unchecked Sendable {
         soundFont = url
         setInstrument(instrument)
         loadDrumKit()
+        loadGuitarMutes()
+    }
+
+    private func loadGuitarMutes() {
+        guard let sf = soundFont, FileManager.default.fileExists(atPath: sf.path) else { return }
+        let bank = UInt8(kAUSampler_DefaultMelodicBankMSB)
+        try? palmSampler.loadSoundBankInstrument(at: sf, program: 28, bankMSB: bank, bankLSB: 0)
+        if (try? deadSampler.loadSoundBankInstrument(at: sf, program: 28, bankMSB: bank, bankLSB: 8)) == nil {
+            try? deadSampler.loadSoundBankInstrument(at: sf, program: 28, bankMSB: bank, bankLSB: 0)
+        }
+    }
+
+    /// The muted samplers follow the instrument's level.
+    private func syncMutedVolume() {
+        let v = sampler.volume
+        palmSampler.volume = v; deadSampler.volume = v
     }
 
     /// The GM percussion bank of the sound font, else of macOS's built-in bank.
@@ -145,6 +171,16 @@ final class AudioEngine: @unchecked Sendable {
         if let sf = soundFont, FileManager.default.fileExists(atPath: sf.path),
            (try? drumSampler.loadSoundBankInstrument(at: sf, program: 0, bankMSB: bank, bankLSB: 0)) != nil { return }
         try? drumSampler.loadSoundBankInstrument(at: dls, program: 0, bankMSB: bank, bankLSB: 0)
+    }
+
+    /// Guitar practice plays its demo on Clean Guitar (GM 27) whatever the instrument setting
+    /// is; nil goes back to the setting.
+    func setGuitarDemo(_ on: Bool) {
+        guard on else { setInstrument(instrument); return }
+        if let sf = soundFont, FileManager.default.fileExists(atPath: sf.path) {
+            try? sampler.loadSoundBankInstrument(at: sf, program: 27, bankMSB: UInt8(kAUSampler_DefaultMelodicBankMSB), bankLSB: 0)
+        }
+        start()
     }
 
     func setInstrument(_ inst: Instrument) {
@@ -175,6 +211,7 @@ final class AudioEngine: @unchecked Sendable {
         os_unfair_lock_unlock(&lock)
         sampler.volume = instrumentVolume
         drumSampler.volume = drumVolume
+        syncMutedVolume()
     }
 
     func updateTrack(_ id: String, muted: Bool? = nil, solo: Bool? = nil, gain: Float? = nil) {
@@ -190,15 +227,15 @@ final class AudioEngine: @unchecked Sendable {
     /// `cut` silences what is sounding; editing a pattern while it plays passes false so a
     /// ringing cymbal isn't choked on every click.
     func setMidi(_ notes: [ScheduledNote], enabled: Bool, cut: Bool = true) {
-        var ev: [(Int64, UInt8, UInt8, Bool, Bool)] = []
+        var ev: [(Int64, UInt8, UInt8, Bool, Bool, UInt8)] = []
         for n in notes {
-            ev.append((n.startFrame, n.pitch, n.velocity, true, n.drum))
-            ev.append((max(n.endFrame, n.startFrame + 1), n.pitch, 0, false, n.drum))
+            ev.append((n.startFrame, n.pitch, n.velocity, true, n.drum, n.guitar.rawValue))
+            ev.append((max(n.endFrame, n.startFrame + 1), n.pitch, 0, false, n.drum, n.guitar.rawValue))
         }
         // Offs before ons at the same frame so repeated notes retrigger.
         ev.sort { $0.0 != $1.0 ? $0.0 < $1.0 : (!$0.3 && $1.3) }
         os_unfair_lock_lock(&lock)
-        events = ev.map { (frame: $0.0, pitch: $0.1, velocity: $0.2, on: $0.3, drum: $0.4) }
+        events = ev.map { (frame: $0.0, pitch: $0.1, velocity: $0.2, on: $0.3, drum: $0.4, sound: $0.5) }
         midiEnabled = enabled
         eventCursor = cursorIndex(for: position)
         if cut { needsAllOff = true }
@@ -214,6 +251,7 @@ final class AudioEngine: @unchecked Sendable {
         os_unfair_lock_lock(&lock); midiMuted = muted; midiSolo = solo; os_unfair_lock_unlock(&lock)
         sampler.volume = midiAudible ? instrumentVolume : 0
         drumSampler.volume = midiAudible ? drumVolume : 0
+        syncMutedVolume()
     }
 
     private var drumVolume: Float = 1
@@ -295,6 +333,7 @@ final class AudioEngine: @unchecked Sendable {
     func setInstrumentVolume(_ v: Float) {
         instrumentVolume = max(0, min(1, v))
         sampler.volume = midiAudible ? instrumentVolume : 0
+        syncMutedVolume()
     }
 
     private var instrumentVolume: Float = 1
@@ -412,6 +451,7 @@ final class AudioEngine: @unchecked Sendable {
     private func allNotesOff() {
         for ch: UInt8 in 0...1 { sampler.sendController(123, withValue: 0, onChannel: ch) }
         drumSampler.sendController(123, withValue: 0, onChannel: 9)
+        for s in [palmSampler, deadSampler] { s.sendController(123, withValue: 0, onChannel: 0) }
     }
 
     // MARK: Render (audio thread)
@@ -430,6 +470,7 @@ final class AudioEngine: @unchecked Sendable {
             for p in activeNotes { var b: [UInt8] = [0x80, p, 0]; schedule?(AUEventSampleTimeImmediate + AUEventSampleTime(i), 0, 3, &b) }
             for p in activeDrums { var b: [UInt8] = [0x89, p, 0]; drumSchedule?(AUEventSampleTimeImmediate + AUEventSampleTime(i), 0, 3, &b) }
             activeNotes.removeAll(); activeDrums.removeAll()
+            releaseMuted(at: AUEventSampleTimeImmediate + AUEventSampleTime(i))
         }
         if needsAllOff {
             needsAllOff = false
@@ -461,6 +502,7 @@ final class AudioEngine: @unchecked Sendable {
                 // Loop wrap: silence hanging notes (drums ring on), then continue from the loop start.
                 for p in activeNotes { var b: [UInt8] = [0x80, p, 0]; schedule?(AUEventSampleTimeImmediate + AUEventSampleTime(i), 0, 3, &b) }
                 activeNotes.removeAll()
+                releaseMuted(at: AUEventSampleTimeImmediate + AUEventSampleTime(i))
                 pos = loop.lowerBound
                 eventCursor = cursorIndex(for: pos)
             } else if loop == nil, pos >= lengthFrames, lengthFrames > 0 {
@@ -511,6 +553,8 @@ final class AudioEngine: @unchecked Sendable {
                             var bytes: [UInt8] = e.on ? [0x99, e.pitch, e.velocity] : [0x89, e.pitch, 0]
                             drumSchedule?(t, 0, 3, &bytes)
                             if e.on { activeDrums.insert(e.pitch) } else { activeDrums.remove(e.pitch) }
+                        } else if e.sound != 0 {
+                            sendMuted(e.sound, pitch: e.pitch, velocity: e.velocity, on: e.on, at: t)
                         } else {
                             var bytes: [UInt8] = e.on ? [0x90, e.pitch, e.velocity] : [0x80, e.pitch, 0]
                             schedule?(t, 0, 3, &bytes)
@@ -572,6 +616,7 @@ final class AudioEngine: @unchecked Sendable {
                 // Loop wrap: silence hanging notes (drums ring on), then continue from the loop start.
                 for p in activeNotes { var b: [UInt8] = [0x80, p, 0]; schedule?(AUEventSampleTimeImmediate + AUEventSampleTime(seg.outOffset), 0, 3, &b) }
                 activeNotes.removeAll()
+                releaseMuted(at: AUEventSampleTimeImmediate + AUEventSampleTime(seg.outOffset))
                 eventCursor = cursorIndex(for: Int64(seg.sourceStart))
             }
             let perFrame = (seg.sourceEnd - seg.sourceStart) / Double(seg.outCount)
@@ -603,6 +648,8 @@ final class AudioEngine: @unchecked Sendable {
                                 var bytes: [UInt8] = e.on ? [0x99, e.pitch, e.velocity] : [0x89, e.pitch, 0]
                                 drumSchedule?(t, 0, 3, &bytes)
                                 if e.on { activeDrums.insert(e.pitch) } else { activeDrums.remove(e.pitch) }
+                            } else if e.sound != 0 {
+                                sendMuted(e.sound, pitch: e.pitch, velocity: e.velocity, on: e.on, at: t)
                             } else {
                                 var bytes: [UInt8] = e.on ? [0x90, e.pitch, e.velocity] : [0x80, e.pitch, 0]
                                 schedule?(t, 0, 3, &bytes)
@@ -626,7 +673,25 @@ final class AudioEngine: @unchecked Sendable {
             for p in activeNotes { var b: [UInt8] = [0x80, p, 0]; schedule?(AUEventSampleTimeImmediate, 0, 3, &b) }
             for p in activeDrums { var b: [UInt8] = [0x89, p, 0]; drumSchedule?(AUEventSampleTimeImmediate, 0, 3, &b) }
             activeNotes.removeAll(); activeDrums.removeAll()
+            releaseMuted(at: AUEventSampleTimeImmediate)
         }
+    }
+
+    /// Audio thread, under the lock.
+    private func releaseMuted(at t: AUEventSampleTime) {
+        guard !activeMuted.isEmpty else { return }
+        let palm = palmSampler.auAudioUnit.scheduleMIDIEventBlock, dead = deadSampler.auAudioUnit.scheduleMIDIEventBlock
+        for k in activeMuted { var b: [UInt8] = [0x80, UInt8(k & 0xFF), 0]; ((k >> 8) == 1 ? palm : dead)?(t, 0, 3, &b) }
+        activeMuted.removeAll()
+    }
+
+    /// A muted guitar note on its sampler. Audio thread, under the lock.
+    private func sendMuted(_ sound: UInt8, pitch: UInt8, velocity: UInt8, on: Bool, at t: AUEventSampleTime) {
+        let block = (sound == 1 ? palmSampler : deadSampler).auAudioUnit.scheduleMIDIEventBlock
+        var bytes: [UInt8] = on ? [0x90, pitch, velocity] : [0x80, pitch, 0]
+        block?(t, 0, 3, &bytes)
+        let k = UInt16(sound) << 8 | UInt16(pitch)
+        if on { activeMuted.insert(k) } else { activeMuted.remove(k) }
     }
 
     // MARK: Previews (main thread)

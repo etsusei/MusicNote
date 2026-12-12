@@ -64,6 +64,12 @@ final class AppModel {
     var chat: ChatController!
     var autoRuns: [UUID: AutoRun] = [:]
     var autoTasks: [UUID: Task<Void, Never>] = [:]
+    /// Guitar-tab runs going on, by clip, and the quota warning waiting for an answer.
+    var guitarRuns: [UUID: GuitarTab] = [:]
+    var guitarTasks: [UUID: Task<Void, Never>] = [:]
+    var guitarQuotaPrompt: GuitarQuotaPrompt?
+    /// Clips practised on the guitar (else the piano), as last chosen.
+    var practiceGuitar: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "practiceGuitar") ?? []).compactMap(UUID.init))
     @ObservationIgnored var _autoProvider: CodexProvider?
     @ObservationIgnored var _autoClaude: ClaudeAgentProvider?
     var songGridRunning: Set<UUID> = []

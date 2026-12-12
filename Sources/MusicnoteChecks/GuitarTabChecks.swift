@@ -1,8 +1,28 @@
 import Foundation
 import MusicnoteCore
+import MusicnotePractice
 
 /// Reading the model's tab.json: string/fret/pitch agree, bad notes are dropped and reported.
 func runGuitarTabChecks() {
+    // The neck window follows the hand and stays put while the notes fit.
+    check(GuitarNeck.windowStart(frets: [3, 5, 2], capo: 0, current: 0) == 0, "open position shows the nut")
+    check(GuitarNeck.windowStart(frets: [17, 22, 19], capo: 0, current: 0) == 12, "high position moves the window up to the last twelve frets")
+    check(GuitarNeck.windowStart(frets: [8, 10], capo: 0, current: 5) == 5, "the window stays while the notes fit")
+    check(GuitarNeck.windowStart(frets: [14, 16], capo: 0, current: 0) == 12, "past fret 12 the window moves")
+    check(GuitarNeck.windowStart(frets: [9, 18], capo: 0, current: 0) == 7, "a wide reach fits, a fret of room below")
+    check(GuitarNeck.windowStart(frets: [3, 5], capo: 0, current: 12) == 0, "back to the open position")
+    check(GuitarNeck.windowStart(frets: [4, 6], capo: 2, current: 0) == 1, "the window doesn't hide the capo")
+    check(GuitarNeck.windowStart(frets: [], capo: 0, current: 7) == 7, "no notes ahead: stay")
+    check(abs(GuitarNeck.x(12, windowStart: 0) - 1) < 1e-9 && abs(GuitarNeck.x(0, windowStart: 0)) < 1e-9, "window ends at its frets")
+    check(GuitarNeck.x(13, windowStart: 12) > 1.0 / 12, "low frets of a window are wider than average")
+    let strum = (0..<3).map { GuitarTabNote(startUs: 1_000_000 + Int64($0) * 4_000, endUs: 1_400_000, string: 3 - $0, fret: 2, pitch: 60, velocity: 90) }
+    let line = strum + [GuitarTabNote(startUs: 1_500_000, endUs: 1_600_000, string: 1, fret: 3, pitch: 67, velocity: 90),
+                        GuitarTabNote(startUs: 1_700_000, endUs: 1_800_000, string: 1, fret: 5, pitch: 69, velocity: 90)]
+    let before = GuitarNeck.moment(line, atUs: 900_000)
+    check(before.sounding.isEmpty && before.next == [0, 1, 2] && before.afterNext == [3], "a strum counts as one onset")
+    let during = GuitarNeck.moment(line, atUs: 1_200_000)
+    check(during.sounding == [0, 1, 2] && during.next == [3] && during.afterNext == [4], "sounding notes and the next two onsets")
+
     let json = """
     {"capoNote":"不夹","tracks":[
       {"name":"吉他 1（左）","side":"left","capo":0,"notes":[
@@ -48,8 +68,14 @@ func runGuitarTabChecks() {
 /// `guitartab DATA_ROOT ANALYSIS_ID [--effort low|medium|high|xhigh] [--model ID]`: runs the
 /// guitar-tab agent on a clip for real and saves the tab (spends Codex quota).
 func runGuitarTab(_ args: [String]) async -> Int32 {
+    if args.count >= 2, args[1] == "quota" {
+        let codex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+        guard let q = await GuitarTabJob.quota(codex: codex) else { print("FAIL no quota answer"); return 1 }
+        print("5 小时额度已用 \(q.usedPercent)%，剩 \(q.remaining)%，\(q.resetsAt.map { "\($0)" } ?? "?") 恢复")
+        return 0
+    }
     guard args.count >= 3, let id = UUID(uuidString: args[2]) else {
-        print("usage: guitartab DATA_ROOT ANALYSIS_ID [--effort low|medium|high|xhigh] [--model ID]"); return 2
+        print("usage: guitartab quota | guitartab DATA_ROOT ANALYSIS_ID [--effort low|medium|high|xhigh] [--model ID]"); return 2
     }
     func option(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
     let paths = AppPaths(root: URL(fileURLWithPath: args[1]))

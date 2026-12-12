@@ -18,7 +18,7 @@
 - `python`（已经装好 basic-pitch、librosa、soundfile、scipy、numpy、pyguitarpro、mido、pretty_midi；**没有网络，不要安装新包**）。
   basic-pitch 用法：`from basic_pitch.inference import predict; from basic_pitch import ICASSP_2022_MODEL_PATH`。
 - `ffmpeg`、`fluidsynth`。
-- 合成用的音色库：`{{SOUNDFONT}}`，钢弦或电吉他音色，程序号 25–30。
+- 合成用的音色库：`{{SOUNDFONT}}`，钢弦或电吉他音色，程序号 25–30。闷音（`palm_mute`）用程序号 28（Palm Muted Guitar）；切音（`mute`，叉形音）用 bank 8 程序号 28（Funk Guitar），只响 30–40 毫秒。这样合成出来的闷音和切音才像真的，app 回放也是这么放的。
 - **听音频**：把音频文件转成 base64，用代码模式里的 `audio()` 交给自己听（例如 `data:audio/mpeg;base64,...`）。
   每次听的片段尽量不超过 30 秒；需要整体印象时可以听整段。
 

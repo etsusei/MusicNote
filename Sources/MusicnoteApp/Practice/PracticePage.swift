@@ -22,12 +22,16 @@ struct PracticePage: View {
             if let session {
                 VStack(spacing: 0) {
                     PracticeTopBar(session: session, palette: palette, transport: transport, paletteName: $paletteName,
-                                   lookahead: $lookahead, visualOffsetMs: $visualOffsetMs, onClose: close)
+                                   lookahead: $lookahead, visualOffsetMs: $visualOffsetMs, onClose: close, onReload: reload)
                     PracticeTimelineRow(session: session, palette: palette, positionUs: positionUs,
                                         playing: transport.isPlaying, visualOffset: visualOffsetMs / 1000)
-                    PracticeStageView(session: session, palette: palette, lookahead: lookahead, pressed: session.judge.held,
-                                      visualOffset: visualOffsetMs / 1000, playing: transport.isPlaying)
-                        .overlay(alignment: .topTrailing) { PracticeChordReadout(session: session, palette: palette).padding(.trailing, 40).padding(.top, 16) }
+                    if let guitar = session.guitar {
+                        GuitarStageView(session: session, guitar: guitar, palette: palette, visualOffset: visualOffsetMs / 1000, playing: transport.isPlaying)
+                    } else {
+                        PracticeStageView(session: session, palette: palette, lookahead: lookahead, pressed: session.judge.held,
+                                          visualOffset: visualOffsetMs / 1000, playing: transport.isPlaying)
+                            .overlay(alignment: .topTrailing) { PracticeChordReadout(session: session, palette: palette).padding(.trailing, 40).padding(.top, 16) }
+                    }
                 }
                 .background(shortcuts(session))
             } else {
@@ -60,6 +64,16 @@ struct PracticePage: View {
         model.practicing = nil
     }
 
+    /// Another instrument or guitar track: a new sitting, at the same place.
+    private func reload() {
+        let at = session?.positionUs ?? 0
+        session?.stop()
+        session = PracticeSessionModel(model: model, itemId: itemId)
+        session?.start()
+        session?.offsetSeconds = visualOffsetMs / 1000
+        session?.seek(toUs: at)
+    }
+
     /// Keys without modifiers: [ and ] set A and B, − and + change the speed, L turns the loop
     /// on and off, W waiting, M the metronome, ← and → move by a bar. Space is the app's play/pause.
     private func shortcuts(_ s: PracticeSessionModel) -> some View {
@@ -89,6 +103,8 @@ struct PracticeTopBar: View {
     @Binding var lookahead: Double
     @Binding var visualOffsetMs: Double
     var onClose: () -> Void
+    var onReload: () -> Void = {}
+    @Environment(AppModel.self) private var model
     @ViewState private var showSettings = false
     /// Where the speed slider is in the window (top-left origin), for the debug driver to drag it.
     nonisolated(unsafe) static var debugSpeedFrame = CGRect.zero
@@ -160,8 +176,48 @@ struct PracticeTopBar: View {
         }
     }
 
+    /// 钢琴 | 吉他, and which guitar of the tab when it has more than one.
+    @ViewBuilder private var instrumentGroup: some View {
+        let item = session.item
+        if let tab = model.usableGuitarTab(item) {
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    ForEach([false, true], id: \.self) { g in
+                        let on = (session.guitar != nil) == g
+                        let ready = g || model.practiceNotes(item) != nil
+                        Button {
+                            model.setPracticeGuitar(item.id, g); onReload()
+                        } label: {
+                            Text(g ? "吉他" : "钢琴").font(.system(size: 14, weight: on ? .semibold : .regular))
+                                .foregroundStyle(on ? palette.text : palette.secondary.opacity(ready ? 1 : 0.45))
+                                .padding(.horizontal, 13).frame(height: 34)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? palette.selected : .clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(on || !ready)
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(palette.surface))
+                if let g = session.guitar, tab.tracks.count > 1 {
+                    Menu {
+                        ForEach(Array(tab.tracks.enumerated()), id: \.offset) { i, t in
+                            Button(GuitarNeck.trackName(i, t, count: tab.tracks.count) + (t.capo > 0 ? " · 夹第 \(t.capo) 品" : "")) {
+                                model.setGuitarTrack(item.id, i); onReload()
+                            }
+                        }
+                    } label: {
+                        Text(g.name).font(.system(size: 14)).foregroundStyle(palette.text)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize().help("谱里有 \(tab.tracks.count) 把吉他，选一把来练")
+                }
+            }
+        }
+    }
+
     private var backingGroup: some View {
         HStack(spacing: 14) {
+            instrumentGroup
             HStack(spacing: 2) {
                 ForEach(PracticeBacking.allCases, id: \.self) { kind in
                     let on = session.settings.backing == kind
@@ -189,7 +245,7 @@ struct PracticeTopBar: View {
             }
             HStack(spacing: 6) {
                 Button { session.setMidi(on: !session.settings.midiOn) } label: {
-                    Label("示范音", systemImage: "pianokeys").font(.system(size: 14, weight: session.settings.midiOn ? .semibold : .regular))
+                    Label("示范音", systemImage: session.guitar != nil ? "guitars" : "pianokeys").font(.system(size: 14, weight: session.settings.midiOn ? .semibold : .regular))
                         .foregroundStyle(session.settings.midiOn ? palette.accent : palette.secondary)
                         .frame(height: 34).contentShape(Rectangle())
                 }
@@ -230,7 +286,7 @@ struct PracticeTopBar: View {
     }
 
     private func label(_ kind: PracticeBacking) -> String {
-        let stem = session.item.stemLabel.isEmpty ? "分轨" : session.item.stemLabel
+        let stem = session.guitar != nil ? "吉他" : session.item.stemLabel.isEmpty ? "分轨" : session.item.stemLabel
         switch kind {
         case .original: return "原曲"
         case .stem: return stem
@@ -252,7 +308,8 @@ struct PracticeTopBar: View {
         switch kind {
         case .original: "找不到原曲文件"
         case .stem: "这个片段没有保留分轨"
-        case .backing: session.item.separation?.isUnseparated == true ? "纯钢琴录音没有拆轨，没有去掉钢琴的伴奏"
+        case .backing: session.guitar != nil ? "去掉吉他的伴奏只在这个片段按吉他分轨转录时才有"
+            : session.item.separation?.isUnseparated == true ? "纯钢琴录音没有拆轨，没有去掉钢琴的伴奏"
             : "还没有合成伴奏：回到片段页的「练琴」标签，点「重新拆轨生成伴奏」"
         case .off: ""
         }

@@ -17,11 +17,12 @@ struct PracticeSetupStage: View {
 
     var body: some View {
         let takes = model.practiceTakes(item.id)
+        let guitar = model.practiceGuitar.contains(item.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                begin(takes)
-                calibrate(takes)
-                backing
+                begin(takes, guitar: guitar)
+                // The guitar has no Logic round trip: its tab is the model's.
+                if guitar { GuitarTabSection(item: item); guitarBacking } else { calibrate(takes); backing }
             }
             .padding(.horizontal, 32).padding(.vertical, 24)
         }
@@ -30,14 +31,23 @@ struct PracticeSetupStage: View {
     // MARK: Begin
 
     /// The one thing this tab is for: which notes practice will use, and the way in.
-    private func begin(_ takes: [PracticeMidi]) -> some View {
-        HStack(spacing: 24) {
+    private func begin(_ takes: [PracticeMidi], guitar: Bool) -> some View {
+        let tab = model.usableGuitarTab(item)
+        return HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("练琴").font(.system(size: 20, weight: .medium))
-                Text("音符从上面落下来，落到键盘时弹").font(.control13).foregroundStyle(Theme.textSecondary)
+                Text(guitar ? "跟着向左流过的六线谱弹，指板上亮的是正在响的音" : "音符从上面落下来，落到键盘时弹")
+                    .font(.control13).foregroundStyle(Theme.textSecondary)
                 HStack(spacing: 12) {
                     Text("音符").foregroundStyle(Theme.textMuted)
-                    if let take = takes.last {
+                    if guitar {
+                        if let tab {
+                            let capos = Set(tab.tracks.map(\.capo))
+                            Text("吉他谱，\(tab.tracks.count) 把吉他" + (capos.count == 1 ? (capos.first! > 0 ? "，夹第 \(capos.first!) 品" : "") : "") + "，\(tab.noteCount) 个音")
+                        } else {
+                            Text("还没有吉他谱").foregroundColor(Theme.textMuted)
+                        }
+                    } else if let take = takes.last {
                         Text("校准版「\(take.fileName)」，\(take.notes.count) 个")
                     } else {
                         Text("转录结果\(model.practiceNotes(item).map { "，\($0.count) 个" } ?? "")")
@@ -47,8 +57,14 @@ struct PracticeSetupStage: View {
                 .font(.control13).lineLimit(1).padding(.top, 12)
             }
             Spacer(minLength: 16)
-            Button { model.practicing = item.id } label: { Label("开始练琴", systemImage: "pianokeys") }
-                .buttonStyle(PrimaryButtonStyle()).disabled(model.practiceNotes(item) == nil || item.timing == nil)
+            Picker("乐器", selection: Binding(get: { guitar }, set: { model.setPracticeGuitar(item.id, $0) })) {
+                Text("钢琴").tag(false)
+                Text("吉他").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 120)
+            Button { model.practicing = item.id } label: { Label("开始练琴", systemImage: guitar ? "guitars" : "pianokeys") }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(item.timing == nil || (guitar ? tab == nil : model.practiceNotes(item) == nil))
         }
         .padding(24)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
@@ -216,6 +232,38 @@ struct PracticeSetupStage: View {
     }
 
     // MARK: Backing
+
+    /// For the guitar: the clip, the guitar stem, and without it only when the clip was
+    /// transcribed from the guitar stem (the saved backing is everything but that stem).
+    private var guitarBacking: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("伴奏").font(.sectionHeading)
+                Text("练琴时可以配原曲或吉他分轨").font(.caption12).foregroundStyle(Theme.textMuted).lineLimit(1)
+            }
+            HStack(spacing: 12) {
+                if item.selectedStem == .guitar, model.backingURL(item) != nil {
+                    Label("去掉吉他的伴奏已经存好", systemImage: "checkmark").font(.control13).foregroundStyle(Theme.textSecondary)
+                } else if item.selectedStem == .guitar {
+                    if model.jobs[item.id]?.type == .backing {
+                        ProgressView().controlSize(.small)
+                        Text("正在重新拆轨并合成伴奏，进度在页面顶部").font(.control13).foregroundStyle(Theme.textSecondary)
+                    } else {
+                        Text("去掉吉他的伴奏还没生成：其他分轨已经删了，要重新拆一次轨").font(.control13).foregroundStyle(Theme.textSecondary)
+                        Button("重新拆轨生成") { model.rebuildBacking(item.id) }.buttonStyle(SecondaryButtonStyle(compact: true))
+                            .disabled(model.jobs[item.id] != nil || !item.hasValidTiming)
+                            .help("已有的分轨、MIDI、和声和吉他谱都不会动")
+                    }
+                } else {
+                    Text("没有去掉吉他的伴奏：这个片段是按\(item.stemLabel.isEmpty ? "别的分轨" : item.stemLabel)转录的，存的伴奏去掉的是它")
+                        .font(.control13).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+            }
+            .padding(.top, 12).frame(minHeight: 40)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.borderSubtle).frame(height: 1) }
+        }
+    }
 
     private var backing: some View {
         let stem = item.stemLabel.isEmpty ? "所选分轨" : item.stemLabel

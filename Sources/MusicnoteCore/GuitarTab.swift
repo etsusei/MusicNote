@@ -104,8 +104,9 @@ public struct GuitarTabQuestion: Codable, Hashable, Sendable {
 
 public enum GuitarTabStatus: String, Codable, Sendable { case running, succeeded, failed, cancelled }
 
-/// One run of the guitar-tab agent on a clip and, when it finished, its tab. Runs are kept as
-/// versions; practice uses the latest one that succeeded.
+/// One run of the guitar-tab agent on a clip and, when it finished, its tab. A clip keeps one
+/// tab: a new run replaces it only when it succeeds, and a run that failed stays beside it so the
+/// clip can say why.
 public struct GuitarTab: Record {
     public static let kind = "guitarTab"
     public var id: UUID
@@ -128,6 +129,8 @@ public struct GuitarTab: Record {
     /// Shell commands and listening the model went through, for the progress line.
     public var steps: Int
     public var lastMessage: String?
+    /// Points of the Codex 5-hour allowance the run used, when both readings were in one window.
+    public var quotaUsed: Int?
 
     public init(analysisId: UUID, trimRevision: Int, model: String, effort: String, directory: String) {
         id = UUID(); self.analysisId = analysisId; self.trimRevision = trimRevision; status = .running
@@ -138,6 +141,7 @@ public struct GuitarTab: Record {
     public var ownerId: UUID? { analysisId }
     public var sortKey: Double { startedAt.timeIntervalSince1970 }
     public var noteCount: Int { tracks.reduce(0) { $0 + $1.notes.count } }
+    public var seconds: TimeInterval? { finishedAt.map { $0.timeIntervalSince(startedAt) } }
 }
 
 // MARK: - Reading the model's tab.json

@@ -3,6 +3,24 @@ import Foundation
 import MusicnoteCore
 import MusicnotePractice
 
+/// A guitar sitting: the tab and the one track on the stage.
+struct GuitarPractice {
+    let tab: GuitarTab
+    let track: Int
+    var notes: [GuitarTabNote] { tab.tracks[track].notes }
+    var capo: Int { tab.tracks[track].capo }
+    var name: String { GuitarNeck.trackName(track, tab.tracks[track], count: tab.tracks.count) }
+
+    init(tab: GuitarTab, track: Int) {
+        self.tab = tab
+        self.track = min(max(track, 0), tab.tracks.count - 1)
+    }
+
+    var midiNotes: [MidiNote] {
+        notes.map { MidiNote(pitch: $0.pitch, velocity: $0.velocity, startUs: $0.startUs, endUs: $0.endUs, instrument: "guitar") }
+    }
+}
+
 /// One practice sitting with a clip: what is on the stage, the audio under it, and the
 /// settings (speed, backing, loop) kept for the clip between sittings.
 @MainActor @Observable
@@ -24,6 +42,8 @@ final class PracticeSessionModel {
     let key: KeySignature
     /// Whether the notes are the take calibrated in Logic (else the transcription).
     let calibrated: Bool
+    /// Set when practising the guitar: the tab and the track on the stage.
+    let guitar: GuitarPractice?
 
     private(set) var settings: PracticeSettings
     /// The backings whose audio is loaded and can be chosen.
@@ -61,11 +81,14 @@ final class PracticeSessionModel {
     @ObservationIgnored private var loader: Task<Void, Never>?
 
     init?(model: AppModel, itemId: UUID) {
-        guard let item = model.item(itemId), let timing = item.timing, let notes = model.practiceNotes(item) else { return nil }
+        guard let item = model.item(itemId), let timing = item.timing else { return nil }
+        let guitar = model.practicesGuitar(item) ? model.usableGuitarTab(item).map { GuitarPractice(tab: $0, track: model.guitarTrack(itemId)) } : nil
+        guard let notes = guitar?.midiNotes ?? model.practiceNotes(item) else { return nil }
         self.model = model
         self.item = item
-        let take = model.practiceMidi(itemId)
-        calibrated = take != nil
+        self.guitar = guitar
+        let take = guitar == nil ? model.practiceMidi(itemId) : nil
+        calibrated = take != nil || guitar != nil
         timeline = NoteTimeline(LogicRoundTrip.withoutOverlaps(notes))
         gate = WaitGate(timeline: timeline)
         pedals = take?.pedals ?? []
@@ -75,7 +98,8 @@ final class PracticeSessionModel {
         key = timing.key
         let song = model.song(item.songId)
         title = song?.title ?? item.title
-        subtitle = [song?.artist ?? "", item.title, "\(timing.key.tonicName) \(timing.key.mode == .minor ? "小调" : "大调")", "\(String(format: "%g", timing.bpm)) BPM"]
+        subtitle = [song?.artist ?? "", item.title, "\(timing.key.tonicName) \(timing.key.mode == .minor ? "小调" : "大调")", "\(String(format: "%g", timing.bpm)) BPM",
+                    guitar.map { $0.capo > 0 ? "夹第 \($0.capo) 品" : "" } ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         settings = model.store.fetch(PracticeSettings.self, id: itemId) ?? PracticeSettings(analysisId: itemId)
         settings.rate = min(max(settings.rate, PracticeSettings.rateRange.lowerBound), PracticeSettings.rateRange.upperBound)
@@ -107,6 +131,7 @@ final class PracticeSessionModel {
         e.setLength(frame(durationUs))
         e.setStretching(true)
         e.setRate(settings.rate)
+        e.setGuitarDemo(guitar != nil)
         applyMidi()
         applyMetronome()
         applyLoop()
@@ -142,6 +167,7 @@ final class PracticeSessionModel {
         keyboard.stop()
         loader?.cancel()
         persist()
+        if guitar != nil { AudioEngine.shared.setGuitarDemo(false) }
         AudioEngine.shared.release(from: self)
         AudioEngine.shared.reset()
         if Self.current === self { Self.current = nil }
@@ -190,11 +216,18 @@ final class PracticeSessionModel {
         guard let model else { return }
         var sources: [(PracticeBacking, URL, Int64, Int64)] = []
         if let url = Pipeline.resolve(item.source) { sources.append((.original, url, item.trimStartUs, item.trimEndUs)) }
-        if let stem = item.separation.flatMap({ $0.mix ?? item.selectedStem.flatMap($0.stem) }) {
-            let url = model.paths.url(relative: stem.relativePath)
-            if FileManager.default.fileExists(atPath: url.path) { sources.append((.stem, url, 0, durationUs)) }
+        if let guitar {
+            // The guitar stem the tab was written from; "without it" only when the stem the
+            // clip was transcribed from is the guitar (the backing is everything but that stem).
+            if let url = GuitarTabJob.guitarAudio(guitar.tab, item: item, paths: model.paths) { sources.append((.stem, url, 0, durationUs)) }
+            if item.selectedStem == .guitar, let url = model.backingURL(item) { sources.append((.backing, url, 0, durationUs)) }
+        } else {
+            if let stem = item.separation.flatMap({ $0.mix ?? item.selectedStem.flatMap($0.stem) }) {
+                let url = model.paths.url(relative: stem.relativePath)
+                if FileManager.default.fileExists(atPath: url.path) { sources.append((.stem, url, 0, durationUs)) }
+            }
+            if let url = model.backingURL(item) { sources.append((.backing, url, 0, durationUs)) }
         }
-        if let url = model.backingURL(item) { sources.append((.backing, url, 0, durationUs)) }
         sources.sort { a, _ in a.0 == settings.backing }
         let rate = Self.sampleRate
         loader = Task { [weak self] in
@@ -332,9 +365,22 @@ final class PracticeSessionModel {
     }
 
     private func applyMidi() {
-        let notes = settings.midiOn ? timeline.notes.map {
-            ScheduledNote(startFrame: frame($0.startUs), endFrame: frame($0.endUs), pitch: UInt8(clamping: $0.pitch), velocity: UInt8(clamping: max(1, $0.velocity)))
-        } : []
+        let notes: [ScheduledNote]
+        if !settings.midiOn {
+            notes = []
+        } else if let guitar {
+            // Palm mutes on the palm-muted guitar, dead notes a short chuck on the funk guitar.
+            notes = guitar.notes.map { n in
+                let m = GuitarNeck.muted(n)
+                let end = m.dead ? min(n.endUs, n.startUs + 35_000) : n.endUs
+                return ScheduledNote(startFrame: frame(n.startUs), endFrame: frame(end), pitch: UInt8(clamping: n.pitch),
+                                     velocity: UInt8(clamping: max(1, n.velocity)), guitar: m.dead ? .dead : m.palm ? .palmMute : .open)
+            }
+        } else {
+            notes = timeline.notes.map {
+                ScheduledNote(startFrame: frame($0.startUs), endFrame: frame($0.endUs), pitch: UInt8(clamping: $0.pitch), velocity: UInt8(clamping: max(1, $0.velocity)))
+            }
+        }
         let e = AudioEngine.shared
         e.setMidi(notes, enabled: settings.midiOn)
         e.setLength(frame(durationUs))

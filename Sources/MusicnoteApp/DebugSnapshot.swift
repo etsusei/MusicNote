@@ -49,12 +49,17 @@ enum DebugSnapshot {
         let kv = route.split(separator: ":", maxSplits: 1).map(String.init)
         model.practicing = nil
         switch kv[0] {
-        case "practice": model.practicing = UUID(uuidString: kv[1])
+        case "practice":
+            // MUSICNOTE_GUITAR=1: practise on the guitar (not remembered).
+            if ProcessInfo.processInfo.environment["MUSICNOTE_GUITAR"] != nil, let id = UUID(uuidString: kv[1]) { model.practiceGuitar.insert(id) }
+            model.practicing = UUID(uuidString: kv[1])
         case "settings": model.route = .settings
         case "bookmarks": model.route = .bookmarks
         case "inspirations": model.route = .inspirations
         case "song": model.route = UUID(uuidString: kv[1]).map { .song($0) }
-        case "analysis": model.route = UUID(uuidString: kv[1]).map { .analysis($0) }
+        case "analysis":
+            if ProcessInfo.processInfo.environment["MUSICNOTE_GUITAR"] != nil, let id = UUID(uuidString: kv[1]) { model.practiceGuitar.insert(id) }
+            model.route = UUID(uuidString: kv[1]).map { .analysis($0) }
         case "playground": model.route = UUID(uuidString: kv[1]).map { .playground($0) }
         case "firstsong": model.route = model.songs.first.map { .song($0.id) }
         case "firstitem": model.route = model.songs.first.flatMap { model.items(of: $0.id).first }.map { .analysis($0.id) }
@@ -290,6 +295,23 @@ enum DebugPractice {
         if s.loopOn { s.toggleLoop() }
         s.setRate(1)
         // MUSICNOTE_PRACTICE_DRIVE=speed: only whether the speed control works, in a few seconds.
+        // MUSICNOTE_PRACTICE_DRIVE=guitar: the guitar stage at a few places, paused and playing.
+        if ProcessInfo.processInfo.environment["MUSICNOTE_PRACTICE_DRIVE"] == "guitar" {
+            guard let g = s.guitar else { note("FAIL not a guitar sitting"); return }
+            note("guitar: \(g.name), capo \(g.capo), \(g.notes.count) notes, demo \(s.settings.midiOn)")
+            for (i, frac) in [0.07, 0.35, 0.7].enumerated() {
+                s.seek(toUs: Int64(Double(s.durationUs) * frac))
+                await wait(0.3)
+                await shot("guitar-\(i)")
+            }
+            s.seek(toUs: s.durationUs / 4)
+            s.togglePlay()
+            await wait(2)
+            await shot("guitar-playing")
+            note("played to \(Double(s.positionUs) / 1e6) s")
+            s.togglePlay()
+            return
+        }
         if ProcessInfo.processInfo.environment["MUSICNOTE_PRACTICE_DRIVE"] == "speed" {
             func speed(_ seconds: Double) async -> Double {
                 let a = s.positionUs, t = Date()
